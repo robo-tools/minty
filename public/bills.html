@@ -48,7 +48,7 @@
           <div class="amount-filter"><label class="filter-check"><input id="hideSmallAmounts" type="checkbox" /> Hide amounts below</label><label class="filter-dollar"><span aria-hidden="true">$</span><input id="upcomingMinimum" type="number" min="0" max="100000000" step="0.01" value="100" required disabled inputmode="decimal" aria-label="Minimum amount" aria-describedby="upcomingFilterHelp upcomingFilterError" /></label></div>
           <button id="showAllUpcoming" type="button" class="quiet" hidden>Show all</button>
         </form>
-        <p id="upcomingFilterHelp" class="sub filter-help">Uses current card balances and bill amounts. Unknown or outdated balances stay visible.</p>
+        <p id="upcomingFilterHelp" class="sub filter-help">The cutoff uses estimated payments and bill amounts. It keeps unverified payments visible. The zero or negative balance filter uses current card balances.</p>
         <p id="upcomingFilterError" class="error filter-help" role="status" hidden>Enter an amount from $0 to $100,000,000, with up to two decimal places.</p>
         <p id="upcomingFilterStatus" class="sub filter-status" aria-live="polite" hidden></p>
         <div id="upcoming"><p class="empty">Loading dates…</p></div>

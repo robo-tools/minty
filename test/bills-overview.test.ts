@@ -173,21 +173,33 @@ describe("Coming up visibility", () => {
   });
 
   it("hides amounts strictly below the configured cutoff, including manual bills", () => {
+    const estimate=(remaining_cents:number)=>({remaining_cents,coverage:{complete:true}});
     const result=overview([
-      currentCard({name:"Below",current_balance_cents:9999,statement_balance_cents:30000}),
-      currentCard({name:"Exactly",current_balance_cents:10000,statement_balance_cents:1}),
-      currentCard({name:"Above",current_balance_cents:10001}),
+      currentCard({name:"Below",current_balance_cents:35000,statement_balance_cents:30000,payment_summary:estimate(7500)}),
+      currentCard({name:"Exactly",current_balance_cents:1200,payment_summary:estimate(10000)}),
+      currentCard({name:"Above",current_balance_cents:9999,payment_summary:estimate(10001)}),
     ],[bill({name:"Small bill",amount_cents:9999}),bill({name:"Exact bill",amount_cents:10000}),bill({name:"Large bill",amount_cents:10001})]);
     const filtered=filterUpcoming(result.upcoming,banks,{minimumCents:10000},now);
     expect(filtered.visible.map((event: {name:string})=>event.name)).toEqual(["Exact bill","Large bill","Above","Exactly"]);
     expect(filtered.hiddenCount).toBe(2);
+    expect(filterUpcoming(result.upcoming,banks,{minimumCents:10000,hideNonPositiveCards:true},now)).toEqual(filtered);
+  });
+
+  it("keeps unavailable estimates visible and applies the cutoff to each projected payment separately",()=>{
+    const result=overview([currentCard({statement_stale:true,statement_balance_cents:1})]);
+    const events=[...result.upcoming,
+      {kind:"card",card:{cycle:{}},currency:"USD",amount:null},
+      {kind:"card",card:{cycle:{}},currency:"USD",amount:10000,forecast:true},
+      {kind:"card",card:{cycle:{}},currency:"CAD",amount:1},
+      {kind:"card",card:{cycle:{}},currency:"USD",amount:9999,forecast:true}];
+    expect(filterUpcoming(events,banks,{minimumCents:10000},now)).toEqual({visible:events.slice(0,-1),hiddenCount:1});
   });
 
   it("combines filters independently and treats a zero cutoff as inclusive", () => {
     const result=overview([currentCard({name:"Credit",current_balance_cents:-100}),currentCard({name:"Zero",current_balance_cents:0}),
       currentCard({name:"Positive",current_balance_cents:1})],[bill({name:"Zero bill",amount_cents:0})]);
     expect(filterUpcoming(result.upcoming,banks,{minimumCents:0},now).visible.map((event: {name:string})=>event.name))
-      .toEqual(["Zero bill","Positive","Zero"]);
+      .toEqual(["Zero bill","Credit","Positive","Zero"]);
     expect(filterUpcoming(result.upcoming,banks,{minimumCents:0,hideNonPositiveCards:true},now).visible.map((event: {name:string})=>event.name))
       .toEqual(["Zero bill","Positive"]);
     expect(filterUpcoming(result.upcoming,banks,{minimumCents:10000,hideNonPositiveCards:true},now))
@@ -196,12 +208,14 @@ describe("Coming up visibility", () => {
 
   it.each([null,undefined,NaN,Infinity,-Infinity,"0"])("keeps missing or invalid current balances visible (%s)", value => {
     const result=overview([currentCard({current_balance_cents:value})]);
-    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true,minimumCents:10000},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,banks,{minimumCents:10000},now).hiddenCount).toBe(1);
   });
 
-  it.each([null,undefined,"CAD"])("does not compare a non-USD or unknown current balance to a dollar cutoff (%s)", currency => {
+  it.each([null,undefined,"CAD"])("uses the USD payment even with a different current balance currency (%s)", currency => {
     const result=overview([currentCard({currency,statement_currency:"USD",current_balance_cents:0,show_usd_balance:false})]);
-    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true,minimumCents:10000},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,banks,{minimumCents:10000},now).hiddenCount).toBe(1);
   });
 
   it("does not relabel a foreign or unknown balance using a contradictory display flag", () => {
@@ -212,7 +226,7 @@ describe("Coming up visibility", () => {
 
   it.each([null,undefined,"invalid","2026-10-14T05:59:59Z","2026-10-15T12:00:01Z"])("retains cards with unverified or stale balance timestamps (%s)", balance_updated_at => {
     const result=overview([currentCard({current_balance_cents:0,balance_updated_at})]);
-    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true,minimumCents:10000},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,banks,{hideNonPositiveCards:true},now).hiddenCount).toBe(0);
   });
 
   it("uses the existing inclusive 30-hour freshness window for daily-reported balances", () => {
@@ -222,7 +236,7 @@ describe("Coming up visibility", () => {
 
   it.each(["downloading","stalled","reconnect","broken","stranded",undefined])("keeps cards visible when connection health is %s", state => {
     const result=overview([currentCard({current_balance_cents:0})]);
-    expect(filterUpcoming(result.upcoming,[{...banks[0],health:{state}}],{hideNonPositiveCards:true,minimumCents:10000},now).hiddenCount).toBe(0);
+    expect(filterUpcoming(result.upcoming,[{...banks[0],health:{state}}],{hideNonPositiveCards:true},now).hiddenCount).toBe(0);
   });
 
   it("accepts healthy or expiring connections while ignoring unrelated statement-coverage limitations", () => {

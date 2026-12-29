@@ -45,11 +45,12 @@ The two controls work independently and affect only the calendar and the selecte
 day's details. Payment totals and the rest of the overview stay unchanged.
 
 In **Coming up**, optionally hide cards with zero or negative current balances, or enable
-**Hide amounts below** and enter a cutoff (starts at $100). The cutoff uses each card's
-current balance and each manual bill's amount; an amount exactly at the cutoff stays
-visible. Unknown, non-USD, or outdated card balances remain visible. These controls only
-hide rows in Coming up: payment totals, calendar, attention, and past-date review are
-unchanged. A hidden count makes the filtering visible; **Show all** turns both filters off.
+**Hide amounts below** and enter a cutoff (starts at $100). The cutoff uses the displayed
+payment estimate or bill amount. It keeps exact matches and unverified amounts visible.
+Only the zero or negative balance filter uses the current card balance. It skips
+unknown, non-USD or outdated balances. Both controls affect only rows in Coming up.
+Payment totals, the calendar, attention items and past dates stay unchanged.
+The list shows how many rows are hidden. **Show all** turns both filters off.
 The settings are saved in this browser, with no account data stored in the preference.
 
 The page assumes USD without repeating currency labels throughout the interface. Other

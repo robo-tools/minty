@@ -87,19 +87,19 @@ export function paymentDueSummaries(cards, bills, banks, now = new Date()) {
   });
 }
 
-/** Only changes the Coming up list. Current card balances are not amounts due;
- * keep uncertain balances visible instead of hiding them using statement estimates. */
+/** Only changes Coming up. The cutoff uses the displayed payment estimate.
+ * Only the separate zero/credit toggle depends on a fresh current balance. */
 export function filterUpcoming(events, banks = [], options = {}, now = new Date()) {
   const minimum=Number.isSafeInteger(options.minimumCents) && options.minimumCents >= 0 ? options.minimumCents : null;
   const visible=events.filter(event => {
     if (event.kind === "card") {
       const card=event.card, bank=banks.find(bank => bank.id === card?.item_id);
-      if (card?.cycle && event.amount == null) return true;
+      if (minimum !== null && event.currency === "USD" && Number.isSafeInteger(event.amount) && event.amount < minimum) return false;
+      if (!options.hideNonPositiveCards || (card?.cycle && event.amount == null)) return true;
       const balanceAt=Date.parse(card?.balance_updated_at), age=now - balanceAt;
       if (card?.currency !== "USD" || !Number.isFinite(card?.current_balance_cents)
         || !["ok","expiring"].includes(bank?.health?.state) || !Number.isFinite(balanceAt) || age < 0 || age > BALANCE_FRESH_MS) return true;
-      return !(options.hideNonPositiveCards && card.current_balance_cents <= 0)
-        && !(minimum !== null && card.current_balance_cents < minimum);
+      return card.current_balance_cents > 0;
     }
     if (event.kind === "bill") {
       const amount=event.amount ?? event.bill?.amount_cents, currency=event.currency === undefined ? event.bill?.currency : event.currency;

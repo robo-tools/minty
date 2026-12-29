@@ -1,6 +1,6 @@
 # Plan: security hardening after the 2026-10-14 review
 
-**Status: decisions made (2026-10-14, §2); steps 1–4 done (step 4 enforced 2026-10-16); step 5 in progress (5a done). To-do list: §4.** Written 2026-10-14.
+**Status: decisions made (2026-10-14, §2); steps 1–4 done (step 4 enforced 2026-10-16); step 5 in progress (5a done). To-do list: §4. §5 (2026-11-06, proposed): the owner's MCP Worker, the first paths reachable without Access. §6 (approved 2026-11-19): Kos's inbox route for one Access service token. §7 (approved 2026-11-19): Kos's Gmail pull.** Written 2026-10-14.
 
 An external review of `main` at 183d15b (API, pages, encryption, migrations, workflows, tests)
 found no unauthenticated path to financial data. Its main risks were how updates reach a
@@ -120,7 +120,8 @@ the pinned key.
          SSL, Workers Routes on every zone, and more). Narrowed in place to Workers Scripts Edit
          and D1 Edit, this account only; the next production build migrated and deployed.
    - [x] Access: an Emails policy listing each address replaces the email-domain policy, and
-         the application's session is shorter (SETUP suggests 24 hours).
+         the application's session is shorter (SETUP suggests 24 hours, or 1 to 2 weeks where
+         every device has the device lock on).
    - [x] Access: MFA on the owner's deployment. There's no simple version for forks: it's
          several Zero Trust settings and a per-person enrollment that Minty can't automate
          without a token that edits Access. SETUP keeps it optional.
@@ -225,3 +226,229 @@ where Plaid is involved.
 - **Step 4** ships CSP as report-only first. A follow-up PR enforces it once the owner sees no
   violations. New `.js` files go into `public/sw.js`'s cached list.
 - **Step 6** merges only after the owner has cut the first signed release tag.
+
+## 5. The owner's MCP Worker (proposed 2026-11-06)
+
+**Status: proposed, waiting for the owner's approval.** The design is [agent-plan.md](agent-plan.md) §12.
+
+**The decision.** Minty's goal has been "no public endpoints": everything but `/healthz` sits
+behind Access at the edge. A remote MCP server can't work that way. claude.ai connects from
+Anthropic's cloud, which can't carry the Access cookie, and allowing Anthropic's IP ranges would
+admit every Claude user's connectors. So for the **owner's deployment only**, the rule becomes
+"**no unauthenticated endpoints**": a path is either behind Access at the edge, or needs a token
+that was issued only after an Access sign-in that passed the policy. Forks keep the original rule:
+they don't get the MCP Worker (agent-plan §12.2).
+
+**What's reachable without the Access cookie** (the MCP Worker's own hostname; a test lists
+exactly these, and every other path is a 404):
+
+| Path | Without a valid token |
+|---|---|
+| `/mcp` | 401, pointing to the metadata below |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | public metadata, no data |
+| `/authorize` | redirects to Access to sign in |
+| `/callback` | completes the Access sign-in, else an error |
+| `/token` | needs a valid authorization code or refresh token |
+| `/register` | only if client registration is on (agent-plan §12.3); registering grants nothing by itself |
+
+The dashboard's hostname and its Access application are unchanged.
+
+**What a token can do:** read the whole household and add or remove tags. It can't link, sync,
+delete or reach secrets (agent-plan §12.4). A leaked token is a household-wide read, plus tag
+changes that can be undone, until it's revoked or it expires.
+
+**Protections:**
+- The Access policy decides who can sign in, and `ALLOWED_LOGINS` is checked again on every
+  grant and call.
+- The per-login rate limit and the shared daily read budget apply before any D1 work.
+- Short access tokens, refresh tokens that can be revoked, and grants stored hashed in KV.
+- Writes are previewed, capped at 500 transactions, approved in Claude, and logged for undo.
+
+**Builds:** a private repo and its own Workers Builds project, production branch only and
+previews off. The build token has Workers Scripts Edit only: the MCP Worker never migrates.
+Dependencies are `workers-oauth-provider` and the MCP SDK, both pinned, with `npm audit` in its CI.
+
+**If something leaks:** revoke the grant (or all grants, by rotating the provider's secret), end
+the Access sessions in Zero Trust, and check `undo_tagging`'s log for changed tags. Plaid tokens
+are never reachable from the MCP Worker: it has no `TOKEN_ENC_KEY`.
+
+**To-do:** agent-plan §12.8 (M0 holds the approvals).
+
+## 6. Kos's inbox: one route for one service token (approved by the owner, 2026-11-19)
+
+The design is [trips.md](trips.md) §2.1. (Numbered 6 to leave §5 to the MCP Worker's proposal.)
+
+**The change.** Today every API route needs a person: the Access JWT must carry an email, and the
+email must pass `ALLOWED_LOGINS`. Kos's Gmail script runs on Google's servers, which can't sign in
+as a person, so **one route, `POST /inbox`, also accepts one Cloudflare Access service token**:
+- **Access checks the token first.** A Service Auth policy on Minty's Access application admits it,
+  and Access signs a JWT for it, as for a person.
+- **The Worker checks that JWT** as it does every other (team, audience, signature, expiry). Then,
+  on `POST /inbox` only, it accepts a JWT with no email when its `common_name` (the token's Client
+  ID) equals the `INBOX_TOKEN_ID` setting.
+- **Every other route, and every other method on `/inbox`, still refuses it:** "service tokens can't
+  use Minty", as today.
+- **An unset `INBOX_TOKEN_ID` means no token is accepted anywhere.** It's off by default, and forks
+  are unchanged until they set it.
+
+**What the token can do:** add one message to the inbox, which holds suggestions until a person
+confirms them. It can't read anything: no trips, bills, transactions or accounts, and not the inbox
+itself. It can't confirm, edit or delete.
+
+**If it leaks:** someone could add messages to the inbox, which would wait as suggestions. Nothing
+could be read or changed. Delete the token in Zero Trust and make a new one.
+
+**Limits:**
+- The rate limit applies per token (as `RL_GENERAL` does per login).
+- Bodies are capped: a message up to 2 MB through `POST /inbox` alone (attachments, §2.3), every
+  other route keeping 16 KiB.
+- The inbox holds at most 500 unread messages. Past that, new ones are refused with 429, so a flood
+  can't fill D1.
+
+**Tests (with T2):**
+- the token on every other route, and on `GET /inbox`, is refused;
+- a token with another Client ID is refused;
+- with `INBOX_TOKEN_ID` unset, it's refused everywhere;
+- a person's login still works on `POST /inbox` as before;
+- the size and count caps hold.
+
+**Rule update (with T2):** CLAUDE.md's Auth rule gains this one exception, worded as above.
+
+
+## 7. Kos's Gmail pull: the person's own script, asked from the browser (approved by the owner, 2026-11-19)
+
+The design is [trips.md](trips.md) §17.1. Minty's Worker, Access and D1 are unchanged. What's new:
+- **a web app in the person's Gmail** that reads one label;
+- **two hosts in `/kos/*`'s `connect-src`:** `script.google.com` and `script.googleusercontent.com`.
+
+**The exposure:**
+- The script is deployed for "Anyone", so its URL needs no Google sign-in.
+- What guards it is a 48-hex-character key (192 bits), made on the device and written into the
+  script.
+- Anyone with both the URL and the key can read that label's emails from the last 60 days. They can't
+  read anything else, or change or send mail. The script's text is generated, and a test checks it
+  only reads.
+- The key travels in the query string, so it's in the browser's history on that device and in
+  Google's logs, not in Minty's.
+
+- **The phone link** (`#/gmail?connect=…`) carries the address and the key, to connect another
+  device. It's after the `#`, so it's never sent to a server, and the page drops it from the address
+  bar once read. But wherever it's sent (a message to yourself) holds the key. The page says to send
+  it only to yourself.
+
+**Why it's acceptable:**
+- The label holds bookings the person chose to forward.
+- With the recommended Gmail account made only for Minty, there's nothing else in the mailbox.
+- The `gmail.readonly` permission covers the whole mailbox, but the script only searches the label.
+
+**If the key leaks:** archive the deployment (Deploy → Manage deployments), and paste a new script
+from `#/gmail` after "Forget on this device".
+
+**Not done:**
+- No `UrlFetchApp`: the script never sends mail anywhere.
+- No write scopes.
+- Nothing reaches Minty's Worker from Google.
+
+### 7.1 The same script for Bills, through Kos (owner, 2026-11-20)
+
+[bills.md](bills.md), "By email". The script gets a second view, `view=bills`, only in a script made
+on a Minty: the **Bills** label's emails from the last 90 days, as text and PDF attachments. Same key,
+same `gmail.readonly`; still only reads.
+- **No page policy changes.** Kos asks the script, as it does for bookings: `/kos/*` already allows
+  `script.google.com` and `script.googleusercontent.com`. The dashboard's `connect-src` stays `'self'`
+  (the owner chose this over allowing the hosts on the dashboard, 2026-11-20).
+- **The PDFs are read in the browser**, in Kos, like any picked PDF; the Worker never sees an email or
+  a PDF. Kos adds a complete bill through Minty's own `POST /bills` (same origin, behind Access): only
+  its fields and a SHA-256.
+- **The key's reach grows, on a Minty only:** with the URL and key, someone can now also read the
+  **Bills** label's emails from the last 90 days, with their PDFs (bills carry account numbers and
+  addresses). The set-up page's phone-link warning says so. Kos on its own makes a script without the
+  Bills view, so a standalone user's "Bills" label is never read.
+
+## 8. Kos following a Google Maps short link (owner's request, 2026-11-20)
+
+The design is [trips.md](trips.md) §22. `POST /trips/place-link` (behind Access, like every route) is the
+Worker's first fetch to an address a person gives it. It's narrow:
+- it only starts from `https://maps.app.goo.gl/…` or `https://goo.gl/maps/…`;
+- it follows at most 3 redirects, each only to `maps.app.goo.gl`, `goo.gl` or a `google.<tld>` host, over https;
+- it returns the final Google Maps address, never a page's content, and reads no body;
+- its input goes through `jsonBody` (16 KiB) and the usual per-login rate limits.
+
+So it can't be pointed at another host (no server-side request forgery), and Google learns only that a
+Cloudflare address followed that link. Kos on its own can't follow such links; it asks for the long address.
+
+## 9. Kos K2: the household's Immich, from the Worker (owner's "build K2", 2026-11-20)
+
+The design is [trips.md](trips.md) §25. The Worker calls the household's Immich with an API key: the
+first service it calls that the household runs itself, and the first photo it serves.
+- **What the key can do:** `asset.read`, `asset.view` (thumbnails), `album.read`, `album.create`,
+  `albumAsset.create`. Nothing that deletes, edits, downloads originals, shares or reads other users.
+  Setup (`/status`) shows any permission missing, from the cron's daily `GET /api-keys/me`.
+- **Secrets:** `IMMICH_API_KEY`, and when Immich's address is behind Cloudflare Access, a service token
+  (`IMMICH_ACCESS_CLIENT_ID` / `_SECRET`) for **Immich's** Access application only. None of them is ever
+  returned to a page or logged. `IMMICH_URL` and `IMMICH_LINK_URL` are variables.
+- **Reaching it:** the Worker runs on Cloudflare, so it can't reach a tailnet. The recommended way is a
+  Cloudflare Tunnel on the Immich machine with a hostname used only for the API, behind an Access
+  application whose only policy is Service Auth for that token. Immich's own web address can stay on
+  the tailnet; `IMMICH_LINK_URL` is what the album links use.
+- **When:** the cron makes and fills albums (one trip per quiet catch-up run). A request only records
+  "Make the album now".
+- **The thumbnail route** (`GET /trips/{id}/photos/{asset}`, behind Access like every route) is the only
+  request path that calls Immich:
+  - the asset id must be a UUID and a photo of that trip (`trip_photos`), so it can't be pointed at
+    another asset or path;
+  - it fetches only `/api/assets/{id}/thumbnail`, with `redirect: "manual"`;
+  - it passes on only an image (`image/jpeg|webp|png|avif`), with none of Immich's headers, and
+    `cache-control: private`. Kos's service worker never caches it.
+- **What D1 keeps:** each photo's id, local time and day, and coordinates and city when Immich has them.
+  Never an image. Trips' photos are covered by the same trust model: every allowed login sees every trip.
+- **Never:** deleting or editing a photo, taking one out of an album, a shared or public link, or an
+  album Kos wasn't asked for beyond trips that just ended.
+
+
+## 10. Kos: bookings' exact places from LocationIQ (owner, 2026-11-21)
+
+- **What's sent:** a booking's name and address (its `name` and `place`: "Example Resort, 1 Example Rd,
+  Town, ST 12345"), never a person's name, a confirmation, a price, a card or a date. Flights are never sent.
+- **From where:** Minty's Worker only (`src/geocode.ts`), to `https://us1.locationiq.com/v1/search`. No page
+  calls LocationIQ, so no Content-Security-Policy changes. Kos on its own makes no lookups.
+- **The key:** `LOCATIONIQ_KEY`, a Worker secret: an access token of its own (it can share a LocationIQ account,
+  and its daily allowance, with other projects). A browser key limited to another site's referrers isn't
+  borrowed, and Minty never fakes a referrer.
+- **When:** a booking saved without coordinates (once), and a quiet catch-up cron run, 3 at a time; one that
+  found nothing waits 30 days. A change to its name or address looks again; coordinates the household gives
+  (a map link, a plus code) are never replaced.
+- **What D1 keeps:** the coordinates, `geo_source = 'lookup'` and when it was asked (LocationIQ's terms, read
+  2026-11-21: "You can store response data forever"; only request-response pairs are limited to 48 hours on the
+  free plan, and Minty keeps none). The pages link "Search by LocationIQ.com", the wording its free plan asks for,
+  where a looked-up place shows. Free plan: 5,000 requests a day, 2 a second; its keys can't be limited to a site
+  or an IP, so the token stays a Worker secret only.
+- **Logs:** the request URL carries the key, so it's never logged: failed calls are caught without it, and the
+  cron logs booking ids and outcomes only.
+
+## 11. Kos: live flight status and Look up from FlightAware (owner, 2026-11-21)
+
+- **What's sent:** a flight's airline and number with a date window, or FlightAware's own id for it, or an
+  airport's code (for its time zone). Never a person's name, a confirmation, a seat, a price or a card.
+- **From where:** Minty's Worker only (`src/flights.ts`) to `https://aeroapi.flightaware.com`, with the key in
+  the `x-apikey` header. No page calls FlightAware, so no Content-Security-Policy change; Kos on its own asks
+  nothing.
+- **The key:** `FLIGHT_STATUS_KEY`, a Worker secret (an AeroAPI Personal key: personal use, which a household
+  is). Never logged: the cron logs leg ids and states only.
+- **When:** the cron, for legs flying today or tomorrow and then on FlightAware's times; and Look up, when a person
+  taps it (rate-limited like every API call). At most `FLIGHT_STATUS_CALLS_PER_DAY` (default 50) a day in all, so
+  the key's free monthly use isn't overrun.
+- **Privacy:** FlightAware learns that the household's account looked up those flights. Nothing else.
+
+## 12. Kos: attachments in R2 (owner, 2026-11-24)
+
+- **What:** files a household attaches to a booking: boarding passes (names, barcodes), tickets, confirmations,
+  Wallet passes, emails. Personal, so never public: R2 has no public bucket or custom domain for them; the only
+  way in is `GET /trips/files/{id}`, behind Access and `ALLOWED_LOGINS` like every API path. Every admitted login
+  can open every file (the trust model, §2).
+- **Uploads:** at most 10 MB, 10 a booking; the type is read from the bytes (no HTML, script or archive other than a
+  Wallet pass), the name cleaned; responses carry `nosniff` and `no-store`; an email is sent as an attachment,
+  never rendered.
+- **On devices:** a copy on a device only when the household asks, or when the file was added there; it goes with
+  the file or 30 days after the trip. Kos on its own keeps files only on the device.
+- **Retention:** removed `ATTACHMENTS_KEEP_DAYS` (30) after the trip, or with the booking.

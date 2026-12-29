@@ -77,7 +77,12 @@ Design history and decisions: `docs/serverless-plan.md`.
 - Plaid amount sign: POSITIVE = money out. Stored as integer cents (`amount_cents`); the
   dashboard flips the sign for display.
 - Tags live in `transaction_tags` rows. Sync never writes them, so user labels survive
-  re-syncs. Keep it that way.
+  re-syncs. Keep it that way. A Kos trip's tags are written onto its confirmed transactions, marked with
+  `transaction_tags.trip_id` (`docs/trips.md` §18): taking a tag off the trip, or a transaction out of it, removes only
+  those rows, and a tag change that involves a left-out tag marks CFA for a rebuild (`markIfLeftOutTags`). The same goes for an account's own name (`accounts.display_name`,
+  `PUT /accounts/{id}/name`): pages show `ACCOUNT_NAME()` (`src/accounts.ts`: the household's
+  name, else Plaid's, tidied), while card recognition (ABC, BAM) keeps matching on Plaid's
+  `accounts.name`.
 
 ## Commands
 - Install: `npm ci` (Node 22+)
@@ -118,6 +123,8 @@ Design history and decisions: `docs/serverless-plan.md`.
   Payments are estimates from verified card history; no last-payment double counting,
   unqualified Paid status, or overdue inference from a past date. Applied migrations
   0001–0013 stay unchanged. See `docs/upstream-integration.md` for the additive bridge.
+  The dashboard also has an independent household bill calendar under `/household-bills`.
+  PDFs are read on-device. Optional Gmail imports go through Kos.
 - CFA, the audit (`docs/cfa.md`): `src/audit/totals.ts` puts each posted transaction in one bucket
   (income, spend, saving, transfer, debt) in SQL, and keeps `monthly_totals` and `balance_snapshots`
   from the hourly cron, never on a request. A full rebuild runs weekly or after a correction; other
@@ -133,10 +140,9 @@ Design history and decisions: `docs/serverless-plan.md`.
   browser, never from a loyalty login, scraping or Plaid. Each update is a new reading in
   `point_balances`. The program list, expiry rules and "earned by" rules are code
   (`src/points/programs.ts`, `CHECKED`); an expiry rule only where the program's terms are simple.
-  `public/pdf-read.js` reads PDFs on the device and remembers a folder for BAM. The reusable
-  helper keeps separate "already added" and skipped lists for each consuming view; this fork's
-  Bills page does not import PDFs. `GET /points` reads each reading once, with no `ORDER BY`
-  (D1 counts a sort as a second read).
+  `public/pdf-read.js` is the PDF reader and remembered folder shared by Bills and BAM: each view
+  has its own "already added" and skipped lists for the same folder. `GET /points` reads each reading once, with no `ORDER BY` (D1 counts a sort as a second
+  read). It also sends Kos's award bookings not in a reading yet (`pending`, T4): shown, never written.
 - EGG, retirement accounts (`docs/cfa.md` §3, §5.4): Plaid Investments, through a new
   Investments-only login (`items.products = 'investments'`, which the transaction sync skips) or
   update-mode consent on a bank already linked (like statement details). It's fetched only by a
@@ -149,6 +155,50 @@ Design history and decisions: `docs/serverless-plan.md`.
   catch-up run only while a year isn't settled, at most weekly, never on a request. Every figure
   is sanity-checked against `src/retirement/limits.ts`, which stays the fallback. `IRS_LIMITS=off`
   never asks; tests run with it off.
+- Manual accounts and Accounts (`docs/accounts.md`): a manual account is an `accounts` row
+  (`is_manual = 1`) under its person's "manual" bank row (`items.products = 'manual'`, no token).
+  Every query that walks the banks for Plaid's sake uses `PLAID_ITEM()` (`src/accounts.ts`);
+  `test/manual.test.ts` fails on one that doesn't (or add it to that test's list of queries that mean
+  every row). Saving a balance writes the account only; the hourly snapshot dates it by
+  `balance_as_of`. Net worth: only a home among other assets, US dollars only; `net_worth` keeps
+  `home_cents` / `home_debt_cents` for "Without home". `holders` and `beneficiary` are labels on any
+  account (people stay in `MINTY_USERS`); sync never writes them.
+- SUB, sign-up bonuses (`docs/sub.md`): offers, requirements and payouts (`sub_*`) are the household's;
+  sync never writes them and they never change a balance, net worth or a transaction. Progress is an
+  estimate from the linked account's own transactions (`src/sub/rules.ts` `NOT_SPEND`, `CHECKED`),
+  one window per requirement by account and date, bounded at both ends; a feed that's behind says
+  "can't tell yet". A holding date comes only from an explicit rule or a date given with its reason;
+  never "safe to close". Terms come from pasted text, a PDF (pdf.js) or a screenshot read on
+  `/sub-scan` (vendored Tesseract.js, `public/vendor/tesseract/`), all on the device; only that page
+  and those files get `'wasm-unsafe-eval'` (`public/_headers`). The demo has no screenshot reader.
+- Kos, trips (`docs/trips.md` §16; was JET until 2026-11-20, §19: `/jet/` redirects via `public/_redirects`,
+  and `store.js` carries the old `jet` storage over): an app of its own at `/kos/` (manifest scope `/kos/`, its own
+  service worker; each SW deletes only its own `minty-…` / `kos-…` caches), on Minty's Worker, Access
+  and D1. Sync never writes `trips`, `trip_items` or `trip_transactions`. `POST /trips/read-email`
+  is the one route past the 16 KiB body cap (2 MB), reads an `.eml` with `src/kos/` and stores
+  nothing (an attached PDF goes back to the page, read there with pdf.js, §34). Attachments (§38, `src/files.ts`):
+  bytes in R2 (`FILES`, bucket `minty-files`), rows in `trip_files`, read only through `GET /trips/files/{id}`; typed
+  by their bytes; removed `ATTACHMENTS_KEEP_DAYS` (30) after the trip; offline copies in the browser (`localFiles`);
+  without R2 (deploy.mjs drops the block) they stay on the device. The map is vendored MapLibre (CSP build) on OpenFreeMap's tiles: only `/kos/*` and
+  `/vendor/maplibre/*` may reach `tiles.openfreemap.org`; only `/kos/*` may reach `en.wikipedia.org` and
+  `upload.wikimedia.org` / `thumb.wikimedia.org` (a trip's city photo, §19). Its look follows Flighty (flights, theme,
+  map) and Wanderlog (trips). Gmail pull (§17.1, `public/kos/gmail.js`) asks the person's own
+  Apps Script (`gmail.readonly`, a key made on the device, shared with a phone by a `#` link and a
+  QR code from vendored `public/vendor/qrcode/`) from the browser; only `/kos/*` may reach
+  `script.google.com` / `script.googleusercontent.com`. Share to Kos is the manifest's `share_target`,
+  kept on the device by `kos/sw.js` until the add page reads it. It also runs on its own (§17): `public/kos/store.js` is the only
+  thing that knows where trips live (Minty's API, or IndexedDB when `mode.js` says `device`);
+  `scripts/build-kos.mjs` builds that for the landing site. Keep both stores answering the same
+  calls, and `src/kos/` free of runtime imports (the build strips its types for the browser). K2 (§25, `src/immich.ts`): a trip's Immich album, made only by a quiet
+  catch-up cron run (one trip each; trips that ended over 7 days ago only when asked; never an empty
+  album), Immich's search pages unpacked by SQLite; thumbnails only through
+  `GET /trips/{id}/photos/{asset}`, only for that trip's photos (security plan §9). Nothing runs without `IMMICH_URL`. Bookings' exact places (§31, `src/geocode.ts`):
+  LocationIQ from the Worker only (`LOCATIONIQ_KEY`), on save and a quiet catch-up cron run; only a booking's name and
+  address go (security plan §10); typed coordinates are never replaced. Saving a booking without a place asks at once. Live flight status and Look up (§32, `src/flights.ts`): FlightAware
+  AeroAPI from the Worker only (`FLIGHT_STATUS_KEY`), status from quiet cron runs on the plan's schedule, Look up when
+  tapped, `FLIGHT_STATUS_CALLS_PER_DAY` (50) for both, each leg the cron follows getting its share of the day's (§40); only a flight's number and date go (security plan §11). The first screen's flights (a deck) and what's current come from `store.upcomingFlights`, by instant, never by a time's text. Gmail's changes to bookings Kos has (§42, `store.planEmailUpdates`) apply by themselves from the first screen, with Undo; a dropped leg is deleted `?into=` the one kept (its files and links move). The dashboard shows a transaction's trips as labels from `trip_transactions` (`GET /transactions` `trips`, `GET /trips/list`, `trip_id=1,2`; §41), never tag rows for a trip's name. Booking cards swipe (`public/kos/swipe.js`). A booking's charge (§28) is matched in SQL by the
+  card it was paid with (`trip_items.card_last4` against `accounts.mask`, network not a different one), else a word of
+  its name at the price; never a payment or transfer.
 - ABC card credits (`docs/abc.md`): the benefit list is code (`src/benefits/catalog.ts`, with
   sources and a `CHECKED` date), never fetched at runtime. Credit patterns always name the
   credit. Never match a bare merchant word (a resort in Wisconsin Dells isn't Dell).
@@ -156,7 +206,8 @@ Design history and decisions: `docs/serverless-plan.md`.
   10 ms of CPU.
 - Device lock (`public/lock.js`, `lock.css`, loaded at the end of `<head>` on every page with
   data): WebAuthn with a passkey on the device, on by default where the device has a built-in
-  authenticator, and never locking anyone out where it hasn't. A visibility gate only: it never
+  authenticator, and never locking anyone out where it hasn't. On Kos on its own (`KOS_MODE` "device") it's
+  never offered on arrival: Kos's set-up offers it as the last step (`docs/trips.md` §17.4). A visibility gate only: it never
   calls the Worker or stores anything in D1. The live demo strips it (`scripts/build-demo.mjs`).
 - Installable app (`public/manifest.webmanifest`, `public/sw.js`): the manifest link needs
   `crossorigin="use-credentials"` or Access answers it with the sign-in page. The service worker
@@ -190,8 +241,8 @@ Design history and decisions: `docs/serverless-plan.md`.
   in `sw.js`'s shell too.
 - Live demo (`demo/`, `npm run build:demo`, `docs/demo.md`): the real dashboard and Worker in the
   browser over sql.js, with a made-up household. It's built from `public/` and `src/`, so it follows
-  their changes; the build checks every edit it makes to `public/index.html`, `app.js` and `theme.js` and stops when one no
-  longer applies (fix the edit, never the check). Its data stays made up (`test/demo.test.ts`), and
+  their changes; the build checks every edit it makes to `public/index.html`, `app.js`, `theme.js` and Kos's pages and stops when one no
+  longer applies (fix the edit, never the check). Its data stays made up (`test/demo.test.ts`), Kos's sample trips (`kos/sample.json`, standalone) are built from it, and
   it never talks to a real Minty or to Plaid.
 - Fernet reference vectors (`test/fixtures/fernet-vectors.json`, test key only) pin the
   encryption to the reference implementation. Don't regenerate them casually.

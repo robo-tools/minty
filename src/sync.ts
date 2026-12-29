@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { PLAID_ITEM } from "./accounts";
 import { type Config, credsFor, isConfigured, loadConfig } from "./config";
 import { FernetError } from "./fernet";
 import { openAccessToken } from "./token-key";
@@ -87,12 +88,12 @@ const UPSERT_ACCOUNTS = `
 // a later page's accounts[] backfills them. 'tags' live elsewhere and are never written here.
 // account_owner is Plaid's card member on multi-card accounts (e.g. Amex authorized users).
 const UPSERT_TRANSACTIONS = `
-  INSERT INTO transactions (owner, account_id, plaid_txn_id, amount_cents, currency, date, datetime,
+  INSERT INTO transactions (owner, account_id, plaid_txn_id, amount_cents, currency, date, datetime, authorized_date,
                             name, merchant_name, category, category_detailed, category_confidence,
                             pending, pending_txn_id, account_owner)
   SELECT ?2, acc.id, t.value ->> 'transaction_id',
          CAST(round((t.value ->> 'amount') * 100) AS INTEGER),
-         t.value ->> 'iso_currency_code', t.value ->> 'date', t.value ->> 'datetime',
+         t.value ->> 'iso_currency_code', t.value ->> 'date', t.value ->> 'datetime', t.value ->> 'authorized_date',
          t.value ->> 'name', t.value ->> 'merchant_name',
          t.value -> 'personal_finance_category' ->> 'primary',
          t.value -> 'personal_finance_category' ->> 'detailed',
@@ -107,7 +108,7 @@ const UPSERT_TRANSACTIONS = `
   WHERE true
   ON CONFLICT (plaid_txn_id) DO UPDATE SET
     account_id = excluded.account_id, currency = excluded.currency,
-    amount_cents = excluded.amount_cents, date = excluded.date, datetime = excluded.datetime,
+    amount_cents = excluded.amount_cents, date = excluded.date, datetime = excluded.datetime, authorized_date = excluded.authorized_date,
     name = excluded.name, merchant_name = excluded.merchant_name, category = excluded.category,
     category_detailed = excluded.category_detailed, category_confidence = excluded.category_confidence,
     pending = excluded.pending, pending_txn_id = excluded.pending_txn_id,
@@ -320,7 +321,7 @@ export async function checkItem(env: Env, config: Config, item: ItemRow): Promis
 export async function checkConnections(env: Env, max = CHECKS_PER_RUN): Promise<Record<number, string | null>> {
   const config = loadConfig(env);
   const { results: items } = await env.DB.prepare(
-    `SELECT * FROM items WHERE status IN ('good', 'login_required')
+    `SELECT * FROM items WHERE status IN ('good', 'login_required') AND ${PLAID_ITEM("items")}
        AND (checked_at IS NULL OR checked_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '${CHECK_EVERY}'))
      ORDER BY checked_at IS NOT NULL, checked_at, id LIMIT ?`,
   ).bind(max).all<ItemRow>();
@@ -340,7 +341,7 @@ export async function runSyncAll(
 ): Promise<Record<number, ItemResult>> {
   const config = loadConfig(env);
   const { results: items } = await env.DB.prepare(
-    `SELECT * FROM items WHERE status IN ('good', 'login_required') AND products = 'transactions'
+    `SELECT * FROM items WHERE status IN ('good', 'login_required') AND products = 'transactions' AND ${PLAID_ITEM("items")}
      ${opts.updatesOnly ? "AND sync_start_cursor IS NOT NULL" : ""}
      ORDER BY sync_start_cursor IS NOT NULL, coalesce(attempted_at, updated_at), id`,
   ).all<ItemRow>();

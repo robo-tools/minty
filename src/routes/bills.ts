@@ -85,3 +85,15 @@ export async function restore(env: Env, id: number): Promise<Response> {
   }
   return json(row);
 }
+
+/** A local note on a specific saved statement. It never changes the issuer data or payment history. */
+export async function markStatementPaid(env: Env, request: Request): Promise<Response> {
+  const b = await body(request);
+  if (!Number.isSafeInteger(b.statement_id) || Number(b.statement_id) < 1 || !validDate(b.issue_date) || typeof b.paid !== "boolean") {
+    throw unprocessable("provide a statement_id, issue_date and paid flag");
+  }
+  const result = await env.DB.prepare(`UPDATE card_statements SET marked_paid_at = CASE WHEN ?1 THEN coalesce(marked_paid_at, ${NOW}) END
+    WHERE id=?2 AND issue_date=?3 RETURNING id, marked_paid_at`).bind(Number(b.paid), b.statement_id, b.issue_date).first();
+  if (!result) throw new HttpError(404, "statement not found");
+  return json(result);
+}

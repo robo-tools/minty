@@ -1,3 +1,4 @@
+import { ACCOUNT_NAME, PLAID_ITEM } from "./accounts";
 import type { Env } from "./env";
 import { type Config, isConfigured } from "./config";
 import { bankHealth, bankRows, type Health } from "./health";
@@ -37,6 +38,7 @@ export interface BillCard {
   statement_balance_cents: number | null; statement_issue_date: string | null; minimum_payment_cents: number | null;
   payment_due_date: string | null; last_payment_cents: number | null; last_payment_date: string | null;
   purchase_apr: number | null; is_overdue: number | null; available: number; observed_at: string | null;
+  marked_paid_at?: string | null;
   statement_count: number; statement_id: number | null; next_issue_date: string | null;
 }
 export interface Statement {
@@ -58,7 +60,7 @@ export async function billBanks(env: Env, config: Config, owner: string | null):
         WHEN v.status='failed' THEN v.failure_code END AS history_verification_code
       FROM items i LEFT JOIN liability_sync s ON s.item_id=i.id
       LEFT JOIN history_verifications v ON v.item_id=i.id AND v.status IN ('active','failed')
-      WHERE (?1 IS NULL OR i.owner=?1) ORDER BY i.id`).bind(owner, Date.now()).all(),
+      WHERE ${PLAID_ITEM("i")} AND (?1 IS NULL OR i.owner=?1) ORDER BY i.id`).bind(owner, Date.now()).all(),
   ]);
   return results.map(row => {
     const bank = healthRows.find(b => b.id === row.id)!;
@@ -77,7 +79,7 @@ export async function billBanks(env: Env, config: Config, owner: string | null):
 // A statement card keeps its original id. Account-only cards have id=null and cannot request
 // statement history. A FULL JOIN also preserves old statements when an account disappears.
 export const CARDS_SQL = `SELECT c.id, coalesce(c.item_id,a.item_id) AS item_id, i.owner, i.institution_name,
-  a.id AS transaction_account_id, coalesce(a.name,c.name,'Credit account') AS name, coalesce(a.mask,c.mask) AS mask,
+  a.id AS transaction_account_id, coalesce(${ACCOUNT_NAME("a")},c.name,'Credit account') AS name, coalesce(a.mask,c.mask) AS mask,
   p.nickname, p.display_mask,
   CASE WHEN a.id IS NOT NULL AND (c.observed_at IS NULL OR a.updated_at > c.observed_at)
     THEN a.currency ELSE c.currency END AS currency,
@@ -91,12 +93,13 @@ export const CARDS_SQL = `SELECT c.id, coalesce(c.item_id,a.item_id) AS item_id,
   c.payment_due_date, c.last_payment_cents, c.last_payment_date, c.purchase_apr, c.is_overdue,
   coalesce(c.available,0) AS available, c.observed_at,
   (SELECT count(*) FROM card_statements h WHERE h.account_id=c.id) AS statement_count,
-  (SELECT h.id FROM card_statements h WHERE h.account_id=c.id AND h.issue_date=c.statement_issue_date) AS statement_id,
+  latest.id AS statement_id, latest.marked_paid_at,
   (SELECT min(h.issue_date) FROM card_statements h WHERE h.account_id=c.id AND h.issue_date>c.statement_issue_date) AS next_issue_date
   FROM card_liabilities c FULL OUTER JOIN accounts a ON a.item_id=c.item_id AND a.plaid_account_id=c.plaid_account_id
   JOIN items i ON i.id=coalesce(c.item_id,a.item_id)
+  LEFT JOIN card_statements latest ON latest.account_id=c.id AND latest.issue_date=c.statement_issue_date
   LEFT JOIN card_display_preferences p ON p.item_id=i.id AND p.plaid_account_id=coalesce(c.plaid_account_id,a.plaid_account_id)
-  WHERE (c.id IS NOT NULL OR a.type='credit')`;
+  WHERE ${PLAID_ITEM("i")} AND (c.id IS NOT NULL OR a.type='credit')`;
 
 export const STATEMENTS_SQL = `SELECT h.*,
   (SELECT min(n.issue_date) FROM card_statements n WHERE n.account_id=h.account_id AND n.issue_date>h.issue_date) AS next_issue_date
@@ -184,13 +187,13 @@ export async function overviewInputs(env: Env, owner: string | null): Promise<Ma
       t.category,t.category_detailed,t.category_confidence,t.pending FROM card_liabilities c
       JOIN items i ON i.id=c.item_id CROSS JOIN accounts a ON a.item_id=c.item_id AND a.plaid_account_id=c.plaid_account_id
       CROSS JOIN transactions t INDEXED BY idx_txn_account_date ON t.account_id=a.id AND t.date>c.statement_issue_date AND t.date<=date('now')
-      WHERE (?1 IS NULL OR i.owner=?1) AND t.pending=0
+      WHERE ${PLAID_ITEM("i")} AND (?1 IS NULL OR i.owner=?1) AND t.pending=0
       AND (t.amount_cents<0 OR upper(coalesce(t.name,'') || ' ' || coalesce(t.merchant_name,'')) LIKE '%PAY%')
       ORDER BY t.date DESC,t.id DESC LIMIT ?2`).bind(owner, MAX_WINDOW_TRANSACTIONS + 1),
     env.DB.prepare(`SELECT c.id AS account_id,h.issue_date FROM card_liabilities c
       JOIN items i ON i.id=c.item_id LEFT JOIN card_statements h ON h.account_id=c.id
       AND h.issue_date IN (SELECT n.issue_date FROM card_statements n WHERE n.account_id=c.id ORDER BY n.issue_date DESC LIMIT 2)
-      WHERE (?1 IS NULL OR i.owner=?1)`)
+      WHERE ${PLAID_ITEM("i")} AND (?1 IS NULL OR i.owner=?1)`)
       .bind(owner),
   ]);
   const inputs = new Map<number, CardInputs>(), truncated = transactions.results.length > MAX_WINDOW_TRANSACTIONS;
@@ -214,7 +217,10 @@ export async function expandCard(env: Env, card: BillCard & { statement_currency
   const coverage = boundedCoverage(paymentCoverage(card, bank, card.statement_issue_date), window.truncated);
   const statementCurrency = card.statement_currency ?? null;
   const chargeCard = isChargeCard(card);
-  return { ...card, statement_currency: statementCurrency,
+  // A due date alone permits a calendar hint, never a synthetic payment window or saved statement.
+  const estimatedIssue = !card.statement_issue_date && card.payment_due_date
+    ? new Date(Date.parse(card.payment_due_date) - 25 * 864e5).toISOString().slice(0, 10) : null;
+  return { ...card, statement_currency: statementCurrency, estimated_issue_date: estimatedIssue,
     statement_access: bank?.status !== "disabled", statement_stale: statementStale(card, bank),
     is_charge_card: chargeCard,
     current_utilization: chargeCard ? null : currentUtilization(card.current_balance_cents, card.credit_limit_cents),

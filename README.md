@@ -41,7 +41,8 @@ web browser.
   (apply D1 migrations, then deploy). GitHub Actions only runs tests.
 - **Bills & statements**: a dedicated page for card balances, reported payment dates,
   observed statement history, and one-time or monthly manual bills. Bank statement details
-  are opt-in through Plaid Liabilities. See [docs/bills.md](docs/bills.md) for setup and limits.
+  are opt-in through Plaid Liabilities. **Invoices** on the same menu imports one-time bills
+  from PDFs or Kos. Upcoming invoice amounts also appear in Bills. See [docs/bills.md](docs/bills.md) for setup and limits.
 
 ## People and the trial overflow model
 People come from the `MINTY_USERS` variable, `key:Name` in display order. The default is one
@@ -98,6 +99,7 @@ the secret names to add in the Cloudflare dashboard.
     GET  /liabilities            card balances, payment estimates, forecasts and connection health
     GET  /liabilities/history    saved statements for one card (paginated)
     GET  /liabilities/payments   detected payments for one statement (paginated)
+    POST /liabilities/paid        {statement_id, issue_date, paid}   record or clear a local payment note
     POST /liabilities/verify-history {item_id}   (bounded payment-history verification)
     POST /liabilities/card-display {transaction_account_id, nickname, display_mask}
                                   or {card_id, nickname, display_mask}; exactly one target; both preferences required, null clears
@@ -106,12 +108,19 @@ the secret names to add in the Cloudflare dashboard.
     POST /manual-bills/{id}/paid mark the current bill occurrence paid
     POST /manual-bills/{id}/archive archive a manual bill
     POST /manual-bills/{id}/restore restore an archived bill
+    GET  /household-bills        one-time bills with estimated payment matches
+    POST /household-bills                  {biller, amount_cents, due_date, statement_date?, owner?, match_name?, account_hint?, source?, file_sha256?}   add a bill
+    PUT  /household-bills/{id}             change a bill (only the fields sent)
+    POST /household-bills/{id}/paid        {paid}   mark a bill paid or not
+    DELETE /household-bills/{id}           delete a bill
+    POST /household-bills/known            {sha256:[...]}   which bill PDFs were already added
     POST /link/token/investments {item_id}   (update mode: add a bank's investment accounts for EGG; no new Item)
     POST /link/investments/complete {session_id}   (turns investments on once Plaid confirms the consent)
     GET  /investments            every bank + whether its investment accounts are fetched (EGG)
     POST /investments/off        {item_id}   (stop fetching; what was saved stays)
     GET  /retirement             EGG: retirement accounts, balance history, contributions per year, fees, mix, profiles, this year's IRS limits   (?owner=)
     PUT  /retirement/profile     {owner, birth_year?, retire_age?, target_cents?, target_age?, match_pct?, hsa_coverage?, beneficiaries_checked_on?}
+    PUT  /accounts/{id}/name     {name | null}   your own name for an account (shown everywhere; null = Plaid's, tidied); sync never overwrites it
     PUT  /accounts/{id}/view     {view: dashboard | retirement | null}   where an account shows (retirement accounts default to EGG)
     GET  /audit                  CFA: monthly totals by bucket and category, net worth by day, recurring charges, card balances, corrections   (?months=12|24 &owner=)
     GET  /audit/advice           CFA: what to do (the rules in src/audit/rules.ts, most urgent first) + the planner's checklist   (?owner=)
@@ -126,6 +135,7 @@ the secret names to add in the Cloudflare dashboard.
     GET  /transactions           unified feed   (?owner= &tag= [repeatable] &tag_mode=any|all &q= &start= &end= &item_id= [repeatable: banks] &account_id= [repeatable: cards / accounts] &card= [repeatable: account_id:card member])
     GET  /tags                   distinct tags in use
     PUT  /transactions/{id}/tags {tags:[...]}  replace a transaction's tags
+    POST /transactions/tags      {ids: [...up to 1000], add?: [...], remove?: [...]}   tag many at once (the dashboard's Select); existing tags stay
     GET  /capacity               per-person trial usage (used/cap)
     GET  /users                  people from MINTY_USERS + which key slots are set (no secrets)
     GET  /status                 setup checks (no values)

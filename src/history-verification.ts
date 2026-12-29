@@ -52,7 +52,7 @@ const healthy = (item: Item, now: number) => item.status === "good" && !!item.tx
 
 // Everything that can change the compared data is rechecked in the same transaction that saves
 // progress or grants coverage. A lease also prevents concurrent browser requests sharing offsets.
-const LIVE_GUARD = `EXISTS (SELECT 1 FROM items i WHERE i.id=v.item_id AND i.owner=?4
+const LIVE_GUARD = `EXISTS (SELECT 1 FROM items i WHERE i.products <> 'manual' AND i.id=v.item_id AND i.owner=?4
   AND i.txn_cursor=v.captured_cursor AND i.updated_at=v.captured_updated_at
   AND i.sync_start_cursor IS NULL AND i.transactions_update_status='HISTORICAL_UPDATE_COMPLETE'
   AND i.status='good' AND julianday(i.updated_at)>=julianday('now','-30 hours')
@@ -158,7 +158,7 @@ async function sourceMarker(env: Env, creds: ReturnType<typeof credsFor>, token:
  * it is repeated here so an internal caller cannot accidentally verify another person's Item. */
 export async function verifyHistoryPage(env: Env, config: Config, itemId: number, owner: string | null = null): Promise<HistoryVerificationResult> {
   if (!Number.isSafeInteger(itemId) || itemId < 1) return result("unavailable", "ITEM_UNAVAILABLE");
-  const item = await env.DB.prepare("SELECT * FROM items WHERE id=?1 AND (?2 IS NULL OR owner=?2)").bind(itemId, owner).first<Item>();
+  const item = await env.DB.prepare("SELECT * FROM items WHERE products <> 'manual' AND id=?1 AND (?2 IS NULL OR owner=?2)").bind(itemId, owner).first<Item>();
   if (!item || config.accountOwner.get(item.plaid_account) !== item.owner || !isConfigured(env, config, item.plaid_account) || !env.TOKEN_ENC_KEY)
     return result("unavailable", "ITEM_UNAVAILABLE");
   const now = Date.now();

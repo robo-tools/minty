@@ -1,0 +1,115 @@
+/* Household invoice calendar, shown in the dashboard dialog. */
+.bills { --due: #2b9a66; --due-bg: color-mix(in srgb, #2b9a66 13%, var(--surface)); }
+.bills .bill-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 2px 0 10px; }
+.bills .bill-sum { font-size: 13.5px; color: var(--muted); }
+.bills .bill-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.bills .pill.solid { background: var(--accent); color: #fff; border-color: var(--accent); }
+@media (pointer: coarse) { .bills .bill-folder { display: none; } }          /* phones can't pick a folder */
+.bills .bill-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.bills .bill-ranges { display: inline-flex; gap: 3px; padding: 3px; margin-left: auto; border: 1px solid var(--hairline); border-radius: 999px; background: var(--bg); }
+.bills .bill-ranges button { font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 11px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.bills .bill-ranges button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px var(--shadow); }
+
+.bills .bill-folderline { font-size: 13px; color: var(--muted); margin: -2px 0 10px; }
+.bills .bill-folderline b { color: var(--ink); font-weight: 650; }
+.bills .bill-folderline button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; margin-left: 6px; cursor: pointer; }
+.bills .bill-folderline .bill-tip { font-size: 12px; }
+@media (pointer: coarse) { .bills .bill-folderline { display: none; } }
+.bills .bill-attention { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px;
+                         border: 1px solid color-mix(in srgb, var(--out) 50%, var(--hairline)); background: color-mix(in srgb, var(--out) 6%, var(--surface)); }
+.bills .bill-attention strong { color: var(--out); font-size: 13px; margin-right: 4px; }
+.bills .bill-att { font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+                   border: 1px solid color-mix(in srgb, var(--out) 40%, var(--hairline)); background: var(--surface); color: var(--ink); }
+.bills .bill-attention .bill-hint { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; }
+
+/* The calendar */
+.bills .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.bills .cal-dow { font-size: 11.5px; font-weight: 500; color: var(--muted); padding: 0 4px 2px; text-transform: uppercase; letter-spacing: .04em; }
+.bills .cal-day { font: inherit; text-align: left; min-height: 92px; padding: 6px; border-radius: 12px; cursor: pointer; display: flex; flex-direction: column;
+                  gap: 4px; border: 1px solid transparent; background: var(--surface); color: var(--ink); min-width: 0;
+                  box-shadow: 0 1px 2px rgba(0, 0, 0, .04); transition: border-color .12s, transform .15s; }
+.bills .cal-day:hover { border-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.bills .cal-day:active { transform: scale(.98); }
+.bills .cal-day.past, .bills .cal-day.out { opacity: .5; }
+.bills .cal-day.sel { border-color: var(--ink); }
+.bills .cal-n { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 5px; }
+/* today: the day's number in a filled circle (as the Dates calendar marks its ends) */
+.bills .cal-day.today .cal-n { color: var(--surface); background: var(--ink); border-radius: 999px; padding: 1px 8px; align-self: flex-start; }
+.bills .cal-day.today .cal-mon { color: color-mix(in srgb, var(--surface) 75%, transparent); }
+.bills .cal-mon { font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.bills .cal-ev { display: flex; flex-direction: column; min-width: 0; padding: 3px 6px; border-radius: 6px; border-left: 3px solid; font-size: 11.5px; line-height: 1.25; }
+.bills .cal-ev b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bills .cal-ev small { font-size: 10.5px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bills .cal-ev.due { border-color: var(--due); background: var(--due-bg); color: color-mix(in srgb, var(--due) 70%, var(--ink)); }
+.bills .cal-ev.attention { border-color: var(--out); background: color-mix(in srgb, var(--out) 10%, var(--surface)); color: var(--ink); }
+.bills .cal-ic { font-style: normal; margin-right: 4px; }
+.bills .cal-ic.overdue { color: var(--out); }
+.bills .cal-more { font-size: 11px; color: var(--muted); }
+.bills .cal-dots { display: none; gap: 3px; flex-wrap: wrap; }
+.bills .cal-dots i { width: 7px; height: 7px; border-radius: 50%; }
+.bills .cal-dots i.due { background: var(--due); }
+.bills .cal-dots i.attention { background: var(--out); }
+@media (max-width: 640px) {                       /* phones: dots in each day, names in the day's details */
+  .bills .cal { gap: 3px; }
+  .bills .cal-day { min-height: 48px; padding: 4px; }
+  .bills .cal-ev, .bills .cal-more, .bills .cal-mon { display: none; }
+  .bills .cal-dots { display: flex; }
+  .bills .bill-ranges { margin-left: 0; }
+}
+
+/* The selected day, and the forms */
+.bills .bill-day { margin-top: 14px; }
+.bills .bill-day h3, .bills .bill-review h3 { font-size: 15px; margin: 0 0 8px; }
+.bills .bill-hint, .bills .bill-fine { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+.bills .bill-fine { font-size: 12px; margin-top: 16px; }
+.bills .bill { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 11px 13px; margin-bottom: 8px;
+               border: 1px solid var(--hairline); border-left: 3px solid var(--due); border-radius: 10px; background: var(--surface); }
+.bills .bill.attention { border-color: color-mix(in srgb, var(--out) 55%, var(--hairline)); border-left-color: var(--out); }
+.bills .bill-main { min-width: 0; }
+.bills .bill-name { font-weight: 650; font-size: 14.5px; }
+.bills .bill-where { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
+.bills .bill-meta { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.bills .bill-why { color: var(--ink); }
+.bills .bill-row-actions { display: flex; gap: 10px; margin-top: 6px; }
+.bills .bill-row-actions button, .bills .bill-add { font: inherit; font-size: 12.5px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.bills .bill-add { margin-top: 2px; }
+.bills .bill-chip { flex: none; font-size: 12px; font-weight: 650; padding: 4px 10px; border-radius: 999px; white-space: nowrap; background: var(--tag-bg); color: var(--ink); }
+.bills .bill-chip.paid, .bills .bill-chip.nothing_due { background: color-mix(in srgb, var(--in) 16%, var(--surface)); color: var(--in); }
+.bills .bill-chip.partial { background: color-mix(in srgb, #f08c00 18%, var(--surface)); color: #c66a00; }
+.bills .bill-chip.overdue { background: color-mix(in srgb, var(--out) 16%, var(--surface)); color: var(--out); }
+.bills .bill-chip.unknown { color: var(--muted); }
+.bills .bill-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; padding: 12px 14px; margin: 6px 0 10px;
+                    border: 1px solid var(--hairline); border-radius: 12px; background: var(--bg); }
+.bills .bill-form h4 { grid-column: 1 / -1; margin: 0; font-size: 14px; }
+.bills .bill-form label { display: grid; gap: 3px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.bills .bill-form label.wide { grid-column: 1 / -1; }
+.bills .bill-form input, .bills .bill-form select, .bills .bill-review input, .bills .bill-review select {
+  font: inherit; font-size: 14px; font-weight: 400; padding: 7px 9px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); color: var(--ink); min-width: 0; }
+.bills .bill-form-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.bills .bill-err { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--out); min-height: 0; }
+.bills .bill-err:empty { display: none; }
+.bills .bill-review { padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--bg); overflow-x: auto; }
+.bills .bill-review table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bills .bill-review th, .bills .bill-review td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.bills .bill-review .file { max-width: 180px; overflow-wrap: anywhere; }
+.bills .bill-review small { display: block; color: var(--muted); }
+.bills .bill-review tr.known, .bills .bill-review tr.err { opacity: .6; }
+.bills .bill-review .bill-form-actions { margin-top: 10px; }
+.bills .bill-notes { margin-top: 12px; font-size: 13px; }
+.bills .bill-notes p { margin: 0 0 6px; }
+.bills a { color: var(--accent); }
+@media (max-width: 560px) {
+  .bills .bill { flex-direction: column; }
+  .bills .bill-where { display: block; margin-left: 0; }
+}
+
+/* The ⋯ menu in the dashboard header: Bills now, more features later */
+.more { position: relative; }
+.more .pill { padding: 5px 10px; }
+.moremenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 230px; padding: 6px; background: var(--surface);
+            border: 1px solid var(--hairline); border-radius: 12px; box-shadow: 0 12px 30px -12px var(--shadow), 0 2px 8px var(--shadow); }
+.moremenu[hidden] { display: none; }
+.moremenu button, .moremenu a { display: flex; text-decoration: none; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; font: inherit;
+                   font-size: 14px; font-weight: 600; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+.moremenu button:hover, .moremenu button:focus-visible, .moremenu a:hover, .moremenu a:focus-visible { background: var(--row-hover); }
+.moremenu small { font-size: 12px; font-weight: 400; color: var(--muted); }

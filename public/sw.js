@@ -2,15 +2,16 @@
 // It caches only Minty's own static files (pages, styles, scripts, icons), network first so
 // updates land at once. API responses (transactions, balances, everything with data) are
 // never touched or cached: they always go to the network, behind Cloudflare Access.
-const CACHE = "minty-fork-v7";             // Keep fork Bills assets alongside upstream BAM, CFA and EGG.
-const SHELL = ["/", "/connect", "/add-user", "/theme.js", "/app.js", "/connect.js", "/add-user.js", "/abc.js", "/abc.css", "/bills", "/bills-format.js", "/card-names.js", "/bills.js", "/bills.css", "/bam.js", "/bam.css", "/cfa.js", "/cfa.css", "/charts.js", "/egg.js", "/egg.css", "/lock.js", "/lock.css",
+const CACHE = "minty-fork-v12";            // Includes the standalone Bills page and household bill imports.
+const SHELL = ["/", "/connect", "/add-user", "/theme.js", "/app.js", "/connect.js", "/add-user.js", "/abc.js", "/abc.css", "/bills", "/bills-format.js", "/card-names.js", "/invoices.js", "/invoices.css", "/bills.js", "/bills.css", "/bam.js", "/bam.css", "/cfa.js", "/cfa.css", "/charts.js", "/charts.css", "/egg.js", "/egg.css", "/accounts.js", "/accounts.css", "/sub.js", "/sub.css", "/sub-parse.js", "/swipe.js", "/reconcile.js", "/lock.js", "/lock.css",
                "/manifest.webmanifest", "/favicon.svg",
                "/favicon-32.png", "/apple-touch-icon.png", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png"];
 const isShell = (url) => url.origin === self.location.origin && SHELL.includes(url.pathname);
 
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+  // only Minty's own old caches: Kos (public/kos/sw.js) keeps its own, named kos-…
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("minty-") && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", (e) => {

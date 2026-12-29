@@ -31,6 +31,15 @@ export interface DemoData {
   holdings: Record<string, string | number | null>[];
   investmentTxns: Record<string, string | number | null>[];
   snapshots: Record<string, string | number | null>[];
+  subOffers: Record<string, string | number | null>[];       // SUB (docs/sub.md): two made-up offers
+  subRequirements: Record<string, string | number | null>[];
+  subPayouts: Record<string, string | number | null>[];
+  trips: Record<string, string | number | null>[];            // Kos (docs/trips.md): two past trips and one coming up
+  tripItems: Record<string, string | number | null>[];
+  tripTransactions: Record<string, string | number | null>[];
+  tripTags: [number, string, number, number][];               // transaction_id, tag, position, trip_id (a trip's tag, §18)
+  exclusions: [string, string][];                             // CFA's "Left out of the numbers": kind, value
+  journalNotes: Record<string, string | number | null>[];     // Kos's trip journal (docs/trips.md §20): the household's notes
 }
 
 export function generate(now = new Date(), owners: DemoOwners = { alex: "alex", sam: "sam" }): DemoData {
@@ -79,12 +88,35 @@ export function generate(now = new Date(), owners: DemoOwners = { alex: "alex", 
                       balance_current_cents: cents(bal), balance_available_cents: type === "credit" ? null : cents(bal), currency: "USD" });
     });
   });
+  // Accounts entered by hand (docs/accounts.md): a home and its mortgage, a car (shown, not in net
+  // worth), and a 529 for a child who isn't a Minty person. Each person's under their "manual" bank row.
+  const MANUAL: [string, string, string, string, number, number, string | null, string[], string | null][] = [
+    // person, name, type, subtype, balance, as of (days ago), source, holders, beneficiary's name
+    ["alex", "Home", "other", "home", 685000, 40, "Estimate from the county assessor", ["alex", "sam"], null],
+    ["alex", "Mortgage", "loan", "mortgage", 412300, 12, "Rocket Mortgage", ["alex", "sam"], null],
+    ["sam", "Car", "other", "vehicle", 21500, 120, "Kelley Blue Book", [], null],
+    ["sam", "College 529", "investment", "529", 18240, 25, "NY 529 Direct Plan", [], "Maya"],
+  ];
+  for (const person of ["alex", "sam"]) {
+    const itemId = 90 + items.length;
+    items.push({ id: itemId, owner: who(person), plaid_account: "", plaid_item_id: `manual:${who(person)}`, access_token_enc: "",
+                 institution_name: null, status: "manual", products: "manual", updated_at: nowIso(400) });
+    MANUAL.filter((m) => m[0] === person).forEach(([, name, type, subtype, bal, ago, source, holders, ben], j) => {
+      const id = itemId * 10 + j;
+      accounts.push({ id, owner: who(person), item_id: itemId, plaid_account_id: `manual:demo-${id}`, name, mask: null, type, subtype,
+                      balance_current_cents: cents(bal), balance_available_cents: null, currency: "USD", is_manual: 1,
+                      balance_as_of: daysAgo(ago), institution: source, holders: JSON.stringify(holders.map(who)),
+                      beneficiary: ben ? JSON.stringify({ name: ben }) : null });
+    });
+  }
+  // the joint checking account, held by both
+  accounts.find((a) => a.name === "Total Checking")!.holders = JSON.stringify([who("alex"), who("sam")]);
   const ownerOf = (accountId: number) => accounts.find((a) => a.id === accountId)!.owner as string;
 
   let nextId = 1;
   const add = (accountId: number, date: string, dollars: number, name: string, merchant: string | null, category: string,
                o: { tags?: string[]; member?: string | null } = {}) => {
-    if (date > todayIso) return;
+    if (date > todayIso) return null;
     const id = nextId++;
     const age = daysBetween(date, todayIso);
     transactions.push({
@@ -94,6 +126,7 @@ export function generate(now = new Date(), owners: DemoOwners = { alex: "alex", 
       account_owner: o.member ?? null,
     });
     (o.tags ?? []).forEach((t, pos) => tags.push([id, t, pos]));
+    return id;
   };
 
   const checking = acct["alex:Total Checking"], sapphire = acct["alex:Sapphire Preferred"];
@@ -321,17 +354,126 @@ export function generate(now = new Date(), owners: DemoOwners = { alex: "alex", 
   const netWorth: DemoData["netWorth"] = [];
   for (const owner of [owners.alex, owners.sam]) {
     const mine = accounts.filter((a) => a.owner === owner);
-    const held = mine.filter((a) => a.type === "depository" || a.type === "investment").reduce((s, a) => s + Number(a.balance_current_cents ?? 0), 0);
-    const owed = mine.filter((a) => a.type === "credit" || a.type === "loan").reduce((s, a) => s + Number(a.balance_current_cents ?? 0), 0);
+    const sum = (f: (a: DemoData["accounts"][number]) => boolean) => mine.filter(f).reduce((s, a) => s + Number(a.balance_current_cents ?? 0), 0);
+    const home = sum((a) => a.type === "other" && a.subtype === "home"), homeDebt = sum((a) => a.type === "loan" && a.subtype === "mortgage");
+    const held = sum((a) => a.type === "depository" || a.type === "investment"), owed = sum((a) => (a.type === "credit" || a.type === "loan") && a.subtype !== "mortgage");
     for (let d = 150; d >= 1; d--) {
       const drift = 1 - d * 0.0011 + Math.sin(d / 9) * 0.012;
-      netWorth.push({ date: daysAgo(d), owner, assets_cents: Math.round(held * drift), debts_cents: Math.round(owed * (0.85 + 0.3 * Math.abs(Math.sin(d / 13)))) });
+      const h = Math.round(home * (1 - d * 0.0002)), hd = Math.round(homeDebt * (1 + d * 0.00025));
+      netWorth.push({ date: daysAgo(d), owner, assets_cents: Math.round(held * drift) + h, debts_cents: Math.round(owed * (0.85 + 0.3 * Math.abs(Math.sin(d / 13)))) + hd,
+                      home_cents: h, home_debt_cents: hd });
     }
   }
 
   const users = [`${owners.alex}:Alex`, `${owners.sam}:Sam`, ...CAMEOS.map(([label]) => `${label.toLowerCase()}:${label}`)].join(",");
+  // SUB: a card bonus in progress (its spend estimated from the card's own transactions), and a bank
+  // bonus that paid out, now in its keep-open period.
+  const subOffers: DemoData["subOffers"] = [
+    { id: 1, owner: owners.alex, account_id: sapphire, kind: "card", institution: "Chase", product: "Sapphire Preferred", status: "open",
+      reward_points: 60000, reward_program: "chase_ur", opened_date: daysAgo(60), rule_trigger: "opened", rule_length: 12, rule_unit: "months",
+      annual_fee_cents: 9500, terms_text: "Earn 60,000 bonus points after you spend $4,000 on purchases in the first 3 months from account opening." },
+    { id: 2, owner: owners.sam, account_id: savings, kind: "bank", institution: "Ally Bank", product: "Online Savings", status: "paid",
+      reward_cents: 30000, opened_date: daysAgo(160), rule_trigger: "last_payout", rule_length: 6, rule_unit: "months",
+      rule_text: "If the account is closed within 6 months after the bonus is paid, the bonus may be deducted." },
+  ];
+  const subRequirements: DemoData["subRequirements"] = [
+    { id: 1, offer_id: 1, kind: "spend", target_cents: 400000, deadline: iso(Y, M, D - 60 + 91) },
+    { id: 2, offer_id: 2, kind: "deposits", target_cents: 1500000, deadline: daysAgo(70), done_at: daysAgo(120) },
+  ];
+  const subPayouts: DemoData["subPayouts"] = [{ id: 1, offer_id: 2, date: daysAgo(95), amount_cents: 30000 }];
+
+  // Kos (docs/trips.md): a holiday in Lisbon last month, a work trip to Chicago tagged "reimbursed"
+  // (a tag CFA leaves out of the numbers, so the trip's spending is left out: §18), and Tokyo coming
+  // up, with its flights paid for. Hotels and restaurants are invented; airlines and flight numbers
+  // are real-looking, as the rest of the demo's big names are. Their charges are the demo's own
+  // transactions, linked to the trips (and, for a flight or a stay, to its booking).
+  const trips: DemoData["trips"] = [], tripItems: DemoData["tripItems"] = [], tripTransactions: DemoData["tripTransactions"] = [];
+  const tripTags: DemoData["tripTags"] = [];
+  const exclusions: DemoData["exclusions"] = [["tag", "reimbursed"]];
+  const inDays = (n: number) => iso(Y, M, D + n);
+  const at = (date: string, time: string, offset: string) => `${date}T${time}${offset}`;
+  const trip = (t: Record<string, string | number | null>, tags: string[] = []) => {
+    const id = trips.length + 1;
+    const code = Array.from({ length: 10 }, () => "23456789abcdefghjkmnpqrstuvwxyz"[Math.floor(rand() * 31)]).join("");   // its address code (§21)
+    trips.push({ id, lat: null, lon: null, notes: null, ...t, tags: JSON.stringify(tags), code });
+    return id;
+  };
+  const booking = (b: Record<string, string | number | null>) => {
+    const id = tripItems.length + 1;
+    tripItems.push({ id, source: "typed", ...b });
+    return id;
+  };
+  const charge = (tripId: number, tx: number | null, itemId: number | null = null) => {
+    if (tx === null) return;
+    tripTransactions.push({ trip_id: tripId, transaction_id: tx, state: "confirmed", item_id: itemId });
+    const t = JSON.parse(String(trips[tripId - 1].tags)) as string[];
+    t.forEach((g, i) => tripTags.push([tx, g, (tags.filter(([id]) => id === tx).length) + i, tripId]));
+  };
+
+  // Lisbon, Alex and Sam, 52 to 45 days ago
+  const lis0 = daysAgo(52), lis1 = daysAgo(45);
+  const lisbon = trip({ name: "Lisbon", start_date: lis0, end_date: lis1, place: "Lisbon, Portugal", lat: 38.7223, lon: -9.1393,
+                        travellers: JSON.stringify([owners.alex, owners.sam]), notes: "Tram 28 early, before the crowds." });
+  const lisOut = booking({ trip_id: lisbon, kind: "flight", name: "TAP Air Portugal", airline: "TP", flight_number: "238", dep_airport: "SFO", arr_airport: "LIS",
+                           start_at: at(addDays(lis0, -1), "18:35", "-08:00"), end_at: at(lis0, "14:10", "+00:00"), confirmation: "QX7RPL", seat: "23A",
+                           price_cents: 148640, currency: "USD", dep_terminal: "A" });
+  booking({ trip_id: lisbon, kind: "flight", name: "TAP Air Portugal", airline: "TP", flight_number: "237", dep_airport: "LIS", arr_airport: "SFO",
+            start_at: at(lis1, "11:00", "+00:00"), end_at: at(lis1, "14:55", "-08:00"), confirmation: "QX7RPL", seat: "23A" });
+  const lisHotel = booking({ trip_id: lisbon, kind: "lodging", name: "Casa do Pátio", place: "Rua das Flores 28, Lisbon", lat: 38.7101, lon: -9.1434,
+                             start_at: lis0, end_at: lis1, confirmation: "CP-4471", price_cents: 112400, currency: "USD" });
+  booking({ trip_id: lisbon, kind: "restaurant", name: "Taberna do Largo", place: "Largo do Chafariz, Lisbon", lat: 38.7118, lon: -9.1306, start_at: at(addDays(lis0, 1), "20:00", "+00:00") });
+  booking({ trip_id: lisbon, kind: "event", name: "Sintra day trip", place: "Sintra, Portugal", lat: 38.7978, lon: -9.3906, start_at: at(addDays(lis0, 3), "09:30", "+00:00") });
+  charge(lisbon, add(sapphire, daysAgo(118), 1486.4, "TAP AIR PORTUGAL", "TAP Air Portugal", "TRAVEL", { member: "ALEX MORGAN" }), lisOut);
+  charge(lisbon, add(platinum, lis1, 1124, "CASA DO PATIO LISBOA", "Casa do Pátio", "TRAVEL", { member: "ALEX MORGAN" }), lisHotel);
+  charge(lisbon, add(platinum, addDays(lis0, 1), 86.2, "TABERNA DO LARGO", "Taberna do Largo", "FOOD_AND_DRINK", { member: "SAM MORGAN" }));
+  charge(lisbon, add(strata, addDays(lis0, 2), 14.6, "PASTELARIA DA SE", null, "FOOD_AND_DRINK"));
+  charge(lisbon, add(platinum, addDays(lis0, 3), 41.8, "CP COMBOIOS SINTRA", null, "TRANSPORTATION", { member: "ALEX MORGAN" }));
+  charge(lisbon, add(sapphire, addDays(lis0, 4), 18.4, "UBER *TRIP", "Uber", "TRANSPORTATION"));
+  charge(lisbon, add(strata, addDays(lis0, 5), 63.5, "CERVEJARIA DO CAIS", null, "FOOD_AND_DRINK"));
+
+  // Chicago, Sam, for work, 24 to 22 days ago: tagged "reimbursed"
+  const chi0 = daysAgo(24), chi1 = daysAgo(22);
+  const chicago = trip({ name: "Chicago, work", start_date: chi0, end_date: chi1, place: "Chicago, IL", lat: 41.8781, lon: -87.6298,
+                         travellers: JSON.stringify([owners.sam]) }, ["reimbursed"]);
+  const chiOut = booking({ trip_id: chicago, kind: "flight", name: "United", airline: "UA", flight_number: "1932", dep_airport: "SFO", arr_airport: "ORD",
+                           start_at: at(chi0, "07:15", "-08:00"), end_at: at(chi0, "13:32", "-06:00"), confirmation: "M4ZK2D", price_cents: 41260, currency: "USD" });
+  booking({ trip_id: chicago, kind: "flight", name: "United", airline: "UA", flight_number: "1187", dep_airport: "ORD", arr_airport: "SFO",
+            start_at: at(chi1, "17:40", "-06:00"), end_at: at(chi1, "20:28", "-08:00"), confirmation: "M4ZK2D" });
+  const chiHotel = booking({ trip_id: chicago, kind: "lodging", name: "The Wacker Loft Hotel", place: "W Wacker Dr, Chicago", lat: 41.8868, lon: -87.6359,
+                             start_at: chi0, end_at: chi1, price_cents: 53800, currency: "USD" });
+  charge(chicago, add(gold, daysAgo(41), 412.6, "UNITED AIRLINES", "United Airlines", "TRAVEL"), chiOut);
+  charge(chicago, add(gold, chi1, 538, "WACKER LOFT HOTEL", null, "TRAVEL"), chiHotel);
+  charge(chicago, add(gold, chi0, 142.3, "PRAIRIE TABLE", null, "FOOD_AND_DRINK"));
+  charge(chicago, add(gold, addDays(chi0, 1), 31.2, "UBER *TRIP", "Uber", "TRANSPORTATION"));
+
+  // Tokyo, Alex and Sam, in 24 to 32 days: the flights are paid for
+  const tyo0 = inDays(24), tyo1 = inDays(32);
+  const tokyo = trip({ name: "Tokyo", start_date: tyo0, end_date: tyo1, place: "Tokyo, Japan", lat: 35.6762, lon: 139.6503,
+                       travellers: JSON.stringify([owners.alex, owners.sam]) });
+  const tyoOut = booking({ trip_id: tokyo, kind: "flight", name: "United", airline: "UA", flight_number: "837", dep_airport: "SFO", arr_airport: "NRT",
+                           start_at: at(addDays(tyo0, -1), "11:05", "-08:00"), end_at: at(tyo0, "15:00", "+09:00"), confirmation: "H8TQWN", seat: "34K",
+                           price_cents: 248120, currency: "USD", dep_terminal: "I" });
+  booking({ trip_id: tokyo, kind: "flight", name: "United", airline: "UA", flight_number: "838", dep_airport: "NRT", arr_airport: "SFO",
+            start_at: at(tyo1, "16:55", "+09:00"), end_at: at(tyo1, "09:40", "-08:00"), confirmation: "H8TQWN", seat: "34K" });
+  booking({ trip_id: tokyo, kind: "lodging", name: "Hotel Kinokuni Shinjuku", place: "Nishi-Shinjuku, Tokyo", lat: 35.6909, lon: 139.6929, start_at: tyo0, end_at: addDays(tyo0, 4), confirmation: "KN-20931",
+    points: 20000, points_program: "hyatt" });                 // an award stay: BAM shows it pending (T4)
+  booking({ trip_id: tokyo, kind: "lodging", name: "Ryokan Hanare", place: "Hakone, Kanagawa", lat: 35.2324, lon: 139.1069, start_at: addDays(tyo0, 4), end_at: tyo1 });
+  booking({ trip_id: tokyo, kind: "restaurant", name: "Sushi Mitsuba", place: "Ginza, Tokyo", lat: 35.6717, lon: 139.7650, start_at: at(addDays(tyo0, 1), "19:30", "+09:00"), confirmation: "R-5512" });
+  booking({ trip_id: tokyo, kind: "train", name: "Odakyu Romancecar", place: "Shinjuku to Hakone-Yumoto", lat: 35.6896, lon: 139.7006, start_at: at(addDays(tyo0, 4), "10:20", "+09:00") });
+  charge(tokyo, add(platinum, daysAgo(35), 2481.2, "UNITED AIRLINES", "United Airlines", "TRAVEL", { member: "ALEX MORGAN" }), tyoOut);
+  // the past trips' journals are ready (the hourly run's job in Minty), with a few notes in Lisbon's
+  for (const t of trips) if (String(t.end_date) < todayIso) t.journal_ready_at = `${addDays(String(t.end_date), 1)}T06:00:00Z`;
+  const journalNotes: DemoData["journalNotes"] = [
+    { trip_id: lisbon, day: "trip", text: "Our first trip to Portugal. Too many pastéis de nata, not enough days." },
+    { trip_id: lisbon, day: addDays(lis0, 1), text: "Got lost in Alfama on purpose, then dinner on the square. Fado two doors down." },
+    { trip_id: lisbon, day: addDays(lis0, 3), text: "Sintra in the fog: Pena Palace appeared out of the cloud at noon." },
+  ];
+  // and a booking waiting for a trip
+  booking({ trip_id: null, kind: "restaurant", name: "Harvest Table", place: "St. Helena, CA", lat: 38.5052, lon: -122.4703, start_at: at(inDays(50), "19:00", "-08:00") });
+
   return { users, items, accounts, transactions, tags, marks, cardStatements, statementSync, bills, points, netWorth,
-           investmentSync, securities, holdings, investmentTxns, snapshots };
+           investmentSync, securities, holdings, investmentTxns, snapshots, subOffers, subRequirements, subPayouts,
+           trips, tripItems, tripTransactions, tripTags, exclusions, journalNotes };
 }
 
 /** The Worker settings the demo runs with: its people, and placeholder Plaid keys for each, so no
@@ -355,9 +497,13 @@ export function statements(d: DemoData): [string, (string | number | null)[]][] 
     ...ins("items", d.items), ...ins("accounts", d.accounts), ...ins("transactions", d.transactions),
     ...d.tags.map((t): [string, (string | number | null)[]] => ["INSERT INTO transaction_tags (transaction_id, tag, position) VALUES (?, ?, ?)", t]),
     ...d.marks.map((m): [string, (string | number | null)[]] => ["INSERT INTO benefit_marks (account_id, benefit_id, period_start, marked_by) VALUES (?, ?, ?, 'demo')", m]),
-    ...ins("point_balances", d.points), ...ins("net_worth", d.netWorth),
+    ...ins("bills", d.bills), ...ins("point_balances", d.points), ...ins("net_worth", d.netWorth),
     ...ins("investment_sync", d.investmentSync), ...ins("securities", d.securities), ...ins("holdings", d.holdings),
     ...ins("investment_txns", d.investmentTxns), ...ins("balance_snapshots", d.snapshots),
+    ...ins("sub_offers", d.subOffers), ...ins("sub_requirements", d.subRequirements), ...ins("sub_payouts", d.subPayouts),
+    ...ins("trips", d.trips), ...ins("trip_items", d.tripItems), ...ins("trip_transactions", d.tripTransactions), ...ins("trip_journal_notes", d.journalNotes),
+    ...d.tripTags.map((t): [string, (string | number | null)[]] => ["INSERT INTO transaction_tags (transaction_id, tag, position, trip_id) VALUES (?, ?, ?, ?)", t]),
+    ...d.exclusions.map((x): [string, (string | number | null)[]] => ["INSERT INTO analytics_exclusions (kind, value) VALUES (?, ?)", x]),
   ];
 }
 

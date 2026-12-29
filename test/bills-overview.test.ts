@@ -378,3 +378,9 @@ describe("Upcoming statement calendar", () => {
     expect(result.days.every((d: {events:unknown[]})=>d.events.length===0)).toBe(true);
   });
 });
+
+it("keeps marked statements out of due totals without hiding issuer warnings", () => {
+  const marked = card({ marked_paid_at: now.toISOString(), is_overdue: 1 });
+  expect(paymentOverview([marked], [], banks, 30, now).upcoming).toEqual([]);
+  expect(attentionItems([marked], [], banks, now)[0].detail).toContain("Bank reports overdue");
+});

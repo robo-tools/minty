@@ -524,3 +524,32 @@ describe("Bills read API boundaries", () => {
     }
   });
 });
+
+describe("statement payment notes", () => {
+  it("keeps manual marks separate from bank data through refresh and undo", async () => {
+    const { statementId, cardId } = await enable();
+    const mark = (paid: unknown, issue = "2026-09-01", token?: null) => call("/liabilities/paid", {
+      method: "POST", token, body: JSON.stringify({ statement_id: statementId, issue_date: issue, paid }),
+    });
+    const before = await cardOverview();
+    expect((await mark(true, undefined, null)).status).toBe(403);
+    expect((await mark("true")).status).toBe(422);
+    expect((await mark(true, "2026-08-01")).status).toBe(404);
+    expect((await mark(true)).status).toBe(200);
+    await saveLiabilities(E, 1, statementPayload());
+    expect(await cardOverview()).toMatchObject({ marked_paid_at: expect.any(String), payment_summary: before.payment_summary });
+    expect((await history(cardId)).statements[0].marked_paid_at).toEqual(expect.any(String));
+    await saveLiabilities(E, 1, statementPayload("2026-10-01"));
+    expect((await cardOverview()).marked_paid_at).toBeNull();
+    expect((await mark(false)).status).toBe(200);
+    expect((await history(cardId)).statements[1].marked_paid_at).toBeNull();
+  });
+
+  it("estimates a close date for display only when a bank sends just the due date", async () => {
+    await saveLiabilities(E, 1, statementPayload(""));
+    expect(await cardOverview()).toMatchObject({
+      statement_id: null, statement_issue_date: null, estimated_issue_date: "2026-08-31",
+      statement_count: 0, payment_summary: { remaining_cents: null },
+    });
+  });
+});

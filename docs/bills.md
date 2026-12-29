@@ -1,6 +1,6 @@
 # Bills & statements
 
-Open **Bills** from the dashboard for a household overview of USD credit cards and manually
+Open **More → Bills** from the dashboard for a household overview of USD credit cards and manually
 tracked USD bills. Filter by person and choose **7 / 14 / 30 days** (30 by default). Actual card
 payment dates and unmarked manual bills appear in date order; today is included. Past dates
 appear in **Earlier payment dates**, including statements with payments already observed.
@@ -10,6 +10,23 @@ When payment coverage is incomplete, a card's original due date is labeled as a 
 date. Its original statement amount is prominent, labeled **Original statement**, with
 **Remaining unverified** beneath it and observed payments shown separately. **Payment observed** (or **Likely payment observed**)
 does not confirm issuer allocation. A zero reported minimum alone does not mark it covered.
+
+**Mark statement paid** records a note on a single saved statement. It takes that statement
+out of upcoming amounts. Undo the mark on the card or in its history. The bank's overdue
+warning and the calculation from posted transactions stay visible. No money is sent.
+If only a due date is available, the page shows a possible close 25 days earlier. That
+date never becomes a saved statement or the start of a payment calculation.
+
+**More → Invoices** opens the calendar of one-time USD bills. You can type an invoice,
+read PDFs on this device or use an optional Gmail connection in Kos. Only the extracted
+fields and a fingerprint are saved for a PDF. Kos and Invoices use the same fingerprint
+to skip duplicate imports. Use **Other bills** on the Bills page for recurring payments.
+
+Invoices look for a posted USD payment with a matching name and amount within $1, from
+the bill date (or 40 days before the due date) through 15 days after the due date. Check
+possible matches with the biller. A matched invoice is excluded from upcoming amounts.
+For an incorrect match, edit the payment name under Invoices. Unmarked bills more than
+90 days past due are no longer checked automatically.
 
 **Coming up** always shows totals for the **next 7 days** and **next 30 days**, independently
 of the calendar/list period. Both include today through their endpoint; the 7-day total is

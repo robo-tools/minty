@@ -22,6 +22,16 @@
 //                                                  the free plan allows 5,000,000. "0" = no limit
 //       IRS_LIMITS          "on"                   "off" = never ask irs.gov for the contribution
 //                                                  limits (EGG uses the ones in the code)
+//       IMMICH_URL          ""                     optional, Kos's trip albums (docs/trips.md §25): your Immich
+//                                                  as Cloudflare reaches it (e.g. a Cloudflare Tunnel's
+//                                                  hostname); with the secret IMMICH_API_KEY. Unset = off
+//       IMMICH_LINK_URL     IMMICH_URL             where you open Immich in a browser (e.g. its tailnet
+//                                                  address), for the album links
+//       FLIGHT_STATUS_PROVIDER "aeroapi"           Kos's live flight status and flight look-up (docs/trips.md
+//                                                  §32), with the secret FLIGHT_STATUS_KEY. Unset key = off
+//       FLIGHT_STATUS_CALLS_PER_DAY "50"           calls to it a UTC day at most (status and look-ups)
+//       ATTACHMENTS_KEEP_DAYS "30"                 days after a trip ends that Kos keeps its attachments (in R2,
+//                                                  the minty-files bucket below); "0" = until deleted
 //   * rate limits (the "ratelimits" bindings below) are the same for everyone: 120 API requests a
 //     minute per login, 30 searches / ABC loads, 10 bank-linking calls. Their namespace ids are
 //     fixed numbers, unusual so they don't share counters with another Worker on your account.
@@ -65,6 +75,12 @@
       "/liabilities/*",
       "/manual-bills",
       "/manual-bills/*",
+      "/household-bills",
+      "/household-bills/*",
+      "/sub",
+      "/sub/*",
+      "/trips",
+      "/trips/*",
       "/points",
       "/points/*",
       "/audit",
@@ -92,6 +108,12 @@
       "migrations_dir": "d1/migrations"
     }
   ],
+  // r2-begin: Kos's attachments (docs/trips.md §38). Made by the first deploy once R2 is switched on for the
+  // account (it asks for a card; 10 GB a month is free); scripts/deploy.mjs deploys without it until then.
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "minty-files" }
+  ],
+  // r2-end
 
   // Sync (UTC), the only way it runs: no HTTP endpoint. Hourly for every bank, off the top of
   // the hour; plus every 10 minutes for banks partway through a download (src/sync.ts

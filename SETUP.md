@@ -65,9 +65,21 @@ refuses everything until the login is set up.
    - **Never** choose "Everyone" or a public domain like gmail.com.
 
    Everyone you admit is fully trusted: they see every person's data and can link and
-   reconnect banks (README, Security model). While you're in the Access app, a shorter
-   **session duration** (e.g. 24 hours) limits what a stolen session is worth, and if your
-   sign-in method supports it, require MFA.
+   reconnect banks (README, Security model). If your sign-in method supports it, require MFA.
+
+   **Session duration** is how long a sign-in lasts before Access emails a new code (the default
+   is 24 hours). Shorter limits what a stolen, signed-in browser is worth; longer means fewer
+   codes.
+   - **24 hours** is the careful choice, and the right one on a computer others use.
+   - **1 to 2 weeks** is reasonable when every device you use has Minty's device lock on (Face ID,
+     a fingerprint or the screen lock before anything shows, offered on first sign-in): a stolen
+     browser still can't show your data without it.
+   - To change it: **Zero Trust → Access controls → Applications → minty → Configure → Session
+     Duration**, then **Save**.
+   - Check that your policy's own duration says **Same as application session timeout duration**,
+     and that the global session (**Access controls → Access settings**) isn't shorter, or the
+     shorter one wins.
+   - Your current sign-in keeps its old expiry; the next one gets the new length.
 3. Copy the **AUD tag** (a long hex string) that the Access tab shows. Then find your **team
    domain**: open your Minty address in a private window. The sign-in page's address starts
    with `https://<team>.cloudflareaccess.com`, and that host is the team domain.
@@ -90,7 +102,9 @@ code, and then the dashboard loads.
 Minty encrypts each bank connection's Plaid access token before storing it. In the same
 **Variables and secrets** screen, add a variable named `TOKEN_ENC_KEY` with **Secret checked**.
 
-Make a new key with one of these, and paste the result as the value:
+No terminal needed: open your Minty address with `/add-user` on the end, sign in, and click
+**Make an encryption key → Generate a key**. It's made in your browser and never sent anywhere.
+Copy it into your password manager, then paste it as the value. Or make one with one of these:
 
 - macOS / Linux / Git Bash: `openssl rand -base64 32 | tr '+/' '-_'`
 - Windows PowerShell:
@@ -107,9 +121,16 @@ Make a new key with one of these, and paste the result as the value:
 
 ## 5. Get Plaid keys
 
-1. In the Plaid dashboard: **Developers → Keys**. Copy the **client_id** and the **Production**
-   secret. (The Sandbox secret works for testing with Plaid's fake banks.)
-2. In **Variables and secrets**, add these, each with **Secret checked**:
+No terminal needed: this is copy and paste between two browser tabs, the Plaid dashboard and the
+Cloudflare dashboard. The same goes for each person you add later (**+ Add user** lists the exact
+names, each with a Copy button).
+
+1. In the Plaid dashboard: **Developers → Keys** (https://dashboard.plaid.com/developers/keys).
+   Copy the **client_id** and the **Production** secret. (The Sandbox secret works for testing
+   with Plaid's fake banks.)
+2. In Cloudflare, **Workers & Pages → minty → Settings → Variables and secrets**, click **+ Add**
+   for each of these: type **Secret**, paste the name as the **Variable name** and the key from
+   Plaid as the **Value**. Then click **Deploy**.
    - `PLAID_CLIENT_ID_ME_PRIMARY` = client_id
    - `PLAID_SECRET_ME_PRIMARY` = secret
 3. When you're using the Production secret, add a **Text** variable `PLAID_ENV` = `production`.
@@ -221,6 +242,11 @@ The workflow is scoped to `robo-tools/minty`; it does not update the original re
     asks about once a year; the limits built into Minty are used instead).
   - `SYNC_MAX_BYTES_PER_RUN` / `SYNC_MAX_PAGES_PER_RUN`: how much each hourly sync does. The
     defaults (150000 / 10) fit the free plan's 10 ms CPU limit. On Workers Paid, raise them.
+  - `ATTACHMENTS_KEEP_DAYS`: how long after a trip Kos keeps its attachments (default 30; `0` keeps them).
+- **Kos attachments in R2 (optional).** Files attached to a booking (boarding passes, tickets) live in R2 when
+  it's switched on for your account (Cloudflare dashboard → R2; it asks for a card, and 10 GB a month is free).
+  Your next deploy then makes the `minty-files` bucket. Until then Kos keeps attachments on each device only,
+  and deploys carry on without R2.
 - **Something's wrong?** Check **+ Add user → Setup checks** first. Then look at
   **Workers & Pages → minty → Logs**, which show sync results by item number and never your
   data.

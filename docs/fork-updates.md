@@ -63,10 +63,20 @@ notifications for this repository if email is wanted; the workflow does not conf
 notifications or send its own messages. Tests reduce regression risk but cannot prove
 every future upstream change is compatible with real bank behavior.
 
+## If the Monday check stops appearing
+
+GitHub can disable scheduled workflows in public repositories after 60 days of inactivity.
+Check **Actions → Stay up to date** for the disabled banner. Use **Enable workflow**
+to restore the same schedule. Then run a validation-only check on `main` and inspect the
+summary. A successful prepare job with verification and publication skipped means the
+fork already contains upstream. A failed prepare job lists conflicts for manual review.
+After resolving them, preserve both parents in the merge so the next run checks only new work.
+
 ## Local checks
 
 ```sh
 node --test scripts/upstream-sync.test.mjs
+node --test scripts/upstream-upgrade.test.mjs
 npm run typecheck
 npm test
 npm run build:demo

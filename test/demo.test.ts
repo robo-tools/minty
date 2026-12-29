@@ -12,7 +12,7 @@ const envOverrides = demoEnv(data) as any;
 
 beforeAll(async () => {
   const db = env.DB;
-  await db.batch(["investment_txns", "holdings", "securities", "investment_sync", "balance_snapshots", "recurring_charges", "net_worth", "monthly_totals", "point_balances", "card_statements", "benefit_marks", "card_products", "transaction_tags", "transactions", "accounts", "items"].map((t) => db.prepare(`DELETE FROM ${t}`)));
+  await db.batch(["trip_journal_notes", "trip_transactions", "trip_items", "trips", "analytics_exclusions", "sub_payouts", "sub_requirements", "sub_offers", "investment_txns", "holdings", "securities", "investment_sync", "balance_snapshots", "recurring_charges", "net_worth", "monthly_totals", "point_balances", "bills", "card_statements", "benefit_marks", "card_products", "transaction_tags", "transactions", "accounts", "items"].map((t) => db.prepare(`DELETE FROM ${t}`)));
   await db.batch(statements(data).map(([sql, params]) => db.prepare(sql).bind(...params)));
 });
 
@@ -21,16 +21,22 @@ describe("demo data", () => {
     const text = JSON.stringify(data);
     expect(text).not.toMatch(/@/);
     expect(text).not.toMatch(/\d{3}[-. ]\d{3}[-. ]\d{4}/);                    // phone numbers
-    for (const a of data.accounts) expect(String(a.mask)).toMatch(/^\d{4}$/);
+    for (const a of data.accounts) if (!a.is_manual || a.mask !== null) expect(String(a.mask)).toMatch(/^\d{4}$/);   // a home or car has no number
     const names = data.transactions.map((t) => `${t.name} ${t.merchant_name ?? ""}`).join("\n");
     expect(names).not.toMatch(/\d{5,}/);                                       // no long numbers in descriptions
     expect(new Set(data.transactions.map((t) => t.account_owner).filter(Boolean))).toEqual(new Set(["ALEX MORGAN", "SAM MORGAN"]));
     expect(data.users).toBe("alex:Alex,sam:Sam,kate:Kate,adam:Adam,andy:Andy,maurice:Maurice");
   });
 
-  it("stays small (at most 500 transactions), so the demo starts fast", () => {
-    expect(data.transactions.length).toBeGreaterThan(400);
-    expect(data.transactions.length).toBeLessThanOrEqual(500);
+  it("stays small (at most 550 transactions on any day of the year), so the demo starts fast", () => {
+    // The count moves with the date: card credits go back to last January 1, so it's lowest in
+    // January and highest in December (376 to 524 when written, Kos's trips included).
+    const start = Date.UTC(new Date().getUTCFullYear(), 0, 1);
+    for (let i = 0; i < 366; i++) {
+      const n = generate(new Date(start + i * 864e5)).transactions.length;
+      expect(n, new Date(start + i * 864e5).toISOString().slice(0, 10)).toBeGreaterThan(350);
+      expect(n, new Date(start + i * 864e5).toISOString().slice(0, 10)).toBeLessThanOrEqual(550);
+    }
   });
 
   it("gives Kate, Adam, Andy and Maurice one transaction each", () => {
@@ -131,5 +137,36 @@ describe("demo BAM", () => {
     expect(body.balances.filter((b: any) => b.program === "chase_ur")).toHaveLength(2);       // both people
     const marriott = body.balances.find((b: any) => b.program === "marriott");
     expect(Date.parse(body.today) - Date.parse(marriott.as_of)).toBeGreaterThan(90 * 864e5);
+  });
+});
+
+describe("demo own bills", () => {
+  it("one matched to its payment, one not paid yet, one from a PDF, one marked paid", async () => {
+    const { body } = await getJson<any>("/household-bills", { envOverrides });
+    const by = (name: string, status: string) => body.bills.find((b: any) => b.biller === name && b.status === status);
+    expect(by("PG&E", "paid")).toMatchObject({ paid_how: "matched" });
+    expect(by("PG&E", "unpaid")).toMatchObject({ days_left: 8, attention: false });
+    expect(by("Coastside County Water District", "unpaid")).toMatchObject({ source: "pdf" });
+    expect(by("Recology", "paid")).toMatchObject({ paid_how: "marked" });
+  });
+});
+
+describe("demo Kos (docs/trips.md)", () => {
+  it("two past trips and Tokyo coming up, a booking waiting, and the work trip's spending left out by its tag", async () => {
+    const { status, body } = await getJson<any>("/trips", { envOverrides });
+    expect(status).toBe(200);
+    expect(body.trips.map((t: any) => t.name)).toEqual(["Tokyo", "Chicago, work", "Lisbon"]);
+    expect(body.unassigned.map((i: any) => i.name)).toEqual(["Harvest Table"]);
+    const [tokyo, chicago, lisbon] = body.trips;
+    expect(tokyo.start_date > new Date().toISOString().slice(0, 10)).toBe(true);
+    expect(tokyo.items.filter((i: any) => i.kind === "flight").map((i: any) => `${i.airline}${i.flight_number} ${i.dep_airport}-${i.arr_airport}`)).toEqual(["UA837 SFO-NRT", "UA838 NRT-SFO"]);
+    expect(tokyo).toMatchObject({ transactions: 1, spent_cents: 248120 });                    // the flights, paid for already
+    expect(lisbon.transactions).toBe(7);
+    expect(chicago).toMatchObject({ tags: ["reimbursed"], transactions: 4 });
+    expect(body.trips.every((t: any) => /^[2-9a-hjkmnp-z]{10}$/.test(t.code))).toBe(true);           // each its address code
+    expect(body.left_out_tags).toEqual(["reimbursed"]);
+    const tx = (await getJson<any[]>(`/transactions?trip_id=${chicago.id}`, { envOverrides })).body;
+    expect(tx.every((t: any) => t.tags.includes("reimbursed"))).toBe(true);
+    expect((await getJson<any>(`/trips/${lisbon.id}/suggestions`, { envOverrides })).status).toBe(200);
   });
 });

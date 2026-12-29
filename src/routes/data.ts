@@ -3,17 +3,22 @@ import type { Env } from "../env";
 import { type Config, isConfigured } from "../config";
 import { HttpError, dateParam, intParam, json, jsonBody, unprocessable } from "../http";
 import { bankHealth, bankRows, syncHealth } from "../health";
+import { stripFlights } from "../flights";
 import { RESERVED } from "./link";
+import { ACCOUNT_NAME, LEFT_OUT, PLAID_ITEM } from "../accounts";
+import { IN_NET_WORTH, markIfLeftOutTags } from "../audit/totals";
 
 /** Read API for the pages in public/, plus tag editing. */
 
 const MAX_FILTER_TAGS = 20;   // D1 allows 100 bound parameters per query
+const MAX_FILTER_CATEGORIES = 30;   // bound as one JSON list
 // Banks + accounts together. Worst case: 60 ids + 20 tags + 1 tag count + owner, start, end,
-// 2 for q, and limit = 87 bound parameters, under D1's 100.
+// 2 for q, the categories (one JSON list) and limit = 88 bound parameters, under D1's 100.
 const MAX_FILTER_IDS = 60;    // a card member counts as 2 (account id + name)
+const MAX_FILTER_TRIPS = 20;  // Kos trips filtered on at once (the Tags menu's Trips group, docs/trips.md §41)
 const MAX_CARD_MEMBER_LENGTH = 200;
-const MAX_TAGS_PER_TXN = 50;
-const MAX_TAG_LENGTH = 64;
+export const MAX_TAGS_PER_TXN = 50;
+export const MAX_TAG_LENGTH = 64;
 // D1 allows 50 bytes in a LIKE pattern, and the search adds a % on each side: longer text failed
 // with "LIKE or GLOB pattern too complex". The dashboard's search box stops there too (maxlength).
 export const MAX_SEARCH_BYTES = 48;
@@ -48,22 +53,30 @@ export async function health(env: Env, config: Config): Promise<Response> {
   const banks = rows.map((r) => ({ id: r.id, owner: r.owner, institution_name: r.institution_name, health: bankHealth(env, config, r, now) }))
     .filter((b) => b.health.level)
     .sort((a, b) => rank[a.health.level!] - rank[b.health.level!] || a.id - b.id);
-  return json({ sync: syncHealth(env, config, rows, now), banks });
+  // Kos's flights FlightAware is following, leaving within a day or in the air (docs/trips.md §32)
+  return json({ sync: syncHealth(env, config, rows, now), banks, flights: await stripFlights(env, now) });
 }
 
 export async function accounts(env: Env, url: URL): Promise<Response> {
   const owner = url.searchParams.get("owner");
   // Retirement accounts (EGG) are islanded: left out unless ?view=all, or switched to the dashboard.
   const island = url.searchParams.get("view") === "all" ? "1" : `NOT ${IN_RETIREMENT("accounts")}`;
-  const select = `SELECT id, owner, item_id, plaid_account_id, name, mask, type, subtype,
-                         balance_current_cents / 100.0 AS balance_current,
+  // Manual accounts (docs/accounts.md) have no transactions, so the dashboard's filters leave them
+  // out; the Accounts view asks for them (?manual=1), and for no card members (?members=0).
+  const manual = url.searchParams.get("manual") === "1" ? "1" : "accounts.is_manual = 0";
+  const select = `SELECT accounts.id, accounts.owner, item_id, plaid_account_id, ${ACCOUNT_NAME("accounts")} AS name, name AS plaid_name, display_name,
+                         mask, type, subtype, balance_current_cents / 100.0 AS balance_current,
                          balance_available_cents / 100.0 AS balance_available,
-                         currency, updated_at, ${IN_RETIREMENT("accounts")} AS in_retirement
-                  FROM accounts`;
+                         currency, accounts.updated_at, ${IN_RETIREMENT("accounts")} AS in_retirement,
+                         is_manual, balance_as_of, coalesce(accounts.institution, i.institution_name) AS bank, notes, holders, beneficiary,
+                         ${LEFT_OUT("accounts")} AS left_out, ${IN_NET_WORTH("accounts")} AS in_net_worth
+                  FROM accounts LEFT JOIN items i ON i.id = accounts.item_id`;
   const stmt = owner
-    ? env.DB.prepare(`${select} WHERE owner = ? AND ${island} ORDER BY name`).bind(owner)
-    : env.DB.prepare(`${select} WHERE ${island} ORDER BY owner, name`);
-  const rows = (await stmt.all<{ id: number }>()).results;
+    ? env.DB.prepare(`${select} WHERE accounts.owner = ? AND ${island} AND ${manual} ORDER BY name`).bind(owner)
+    : env.DB.prepare(`${select} WHERE ${island} AND ${manual} ORDER BY accounts.owner, name`);
+  const rows = (await stmt.all<{ id: number; holders: string; beneficiary: string | null }>()).results
+    .map((a) => ({ ...a, holders: parseList(a.holders), beneficiary: parseBeneficiary(a.beneficiary) }));
+  if (url.searchParams.get("members") === "0") return json(rows);
   // Card members (Plaid's account_owner) on multi-card accounts, e.g. Amex authorized-user cards,
   // most-used first. Only accounts that have any; their transactions without one are listed as
   // { name: null } so they can be picked too.
@@ -92,10 +105,15 @@ export async function accounts(env: Env, url: URL): Promise<Response> {
   })));
 }
 
+const parseList = (s: string | null): string[] => { try { const v = JSON.parse(s ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
+const parseBeneficiary = (s: string | null): { key: string } | { name: string } | null => {
+  try { const v = s ? JSON.parse(s) : null; return v && (typeof v.key === "string" || typeof v.name === "string") ? v : null; } catch { return null; }
+};
+
 export async function capacity(env: Env, config: Config): Promise<Response> {
   // Per-person Trial-account usage: how many Items each credential set holds vs the cap.
   const [itemsRes, reservedRes] = await env.DB.batch([
-    env.DB.prepare("SELECT plaid_account, count(*) AS n FROM items GROUP BY plaid_account"),
+    env.DB.prepare(`SELECT plaid_account, count(*) AS n FROM items WHERE ${PLAID_ITEM("items")} GROUP BY plaid_account`),
     // Link sessions holding a slot (src/routes/link.ts): being linked right now, or interrupted
     env.DB.prepare(`SELECT plaid_account, count(*) AS n FROM link_sessions s WHERE ${RESERVED} GROUP BY plaid_account`),
   ]);
@@ -158,6 +176,7 @@ function cardList(p: URLSearchParams): { accountId: number; member: string | nul
 interface TxnRow {
   pending: number;
   tags: string;
+  trips: string | null;
   [k: string]: unknown;
 }
 
@@ -184,11 +203,24 @@ export async function transactions(env: Env, url: URL): Promise<Response> {
     throw unprocessable(`at most ${MAX_FILTER_IDS} banks, accounts and card members can be filtered on together ` +
                         "(a card member counts as 2)");
   }
+  // category (repeatable): Plaid's primary category (FOOD_AND_DRINK); OTHER is a transaction without
+  // one. Any of them matches; it ANDs with the tags and every other filter.
+  const categories = [...new Set(p.getAll("category").map((c) => c.trim()).filter(Boolean))];
+  if (categories.length > MAX_FILTER_CATEGORIES || categories.some((c) => !/^[A-Z_]{2,48}$/.test(c))) {
+    throw unprocessable(`category must be Plaid categories like FOOD_AND_DRINK (or OTHER, for none), at most ${MAX_FILTER_CATEGORIES}`);
+  }
   const limit = intParam(url, "limit", { def: 500, min: 1, max: 1000 })!;
+  // trip_id (repeatable, or comma-separated): the confirmed transactions of any of these Kos trips (docs/trips.md
+  // §6, §41). The query then starts from those trips' links (by the primary key, trip first; CROSS JOIN keeps that
+  // order), so it reads only their rows; DISTINCT, since a transaction can be in two of them.
+  const tripIds = [...new Set(p.getAll("trip_id").flatMap((s) => s.split(",")).map((s) => s.trim()).filter((s) => s !== ""))];
+  if (tripIds.some((s) => !/^\d+$/.test(s) || Number(s) < 1)) throw unprocessable("trip_id must be trip ids (whole numbers from 1)");
+  if (tripIds.length > MAX_FILTER_TRIPS) throw unprocessable(`at most ${MAX_FILTER_TRIPS} trips can be filtered on`);
+  const trips = tripIds.map(Number);
 
   // Retirement accounts' transactions (an HSA's, say) show in EGG, not here, unless switched back.
   const clauses: string[] = [`NOT ${IN_RETIREMENT("a")}`];
-  const params: unknown[] = [];
+  const params: unknown[] = [...trips];                 // the trips' links come first, in FROM
   if (owner)                   { clauses.push("t.owner = ?");      params.push(owner); }
   if (accountIds.length || cards.length) {
     const any: string[] = [];
@@ -220,6 +252,12 @@ export async function transactions(env: Env, url: URL): Promise<Response> {
     params.push(...tags);
     if (tagMode === "all") params.push(tags.length);
   }
+  if (categories.length) {
+    const named = categories.filter((c) => c !== "OTHER");
+    const any = [...(named.length ? ["t.category IN (SELECT value FROM json_each(?))"] : []), ...(categories.includes("OTHER") ? ["coalesce(t.category, '') IN ('', 'OTHER')"] : [])];
+    clauses.push(`(${any.join(" OR ")})`);
+    if (named.length) params.push(JSON.stringify(named));
+  }
   if (q) {
     clauses.push("(t.name LIKE ? OR t.merchant_name LIKE ?)");   // LIKE is case-insensitive for ASCII
     params.push(`%${q}%`, `%${q}%`);
@@ -227,6 +265,7 @@ export async function transactions(env: Env, url: URL): Promise<Response> {
   const where = `WHERE ${clauses.join(" AND ")}`;
   params.push(limit);
 
+  // trips: the Kos trips each row is confirmed in, as labels (docs/trips.md §41), by idx_trip_txn_transaction per row shown
   const sql = `
     SELECT t.id, t.owner, t.account_id, t.plaid_txn_id,
            t.amount_cents / 100.0 AS amount,
@@ -234,20 +273,24 @@ export async function transactions(env: Env, url: URL): Promise<Response> {
            t.pending, t.pending_txn_id, t.account_owner,
            (SELECT json_group_array(tag) FROM
               (SELECT tag FROM transaction_tags tt WHERE tt.transaction_id = t.id ORDER BY tt.position)) AS tags,
-           a.name    AS account_name,
+           (SELECT json_group_array(json_object('id', tr.id, 'name', tr.name)) FROM
+              (SELECT tr.id, tr.name FROM trip_transactions tx JOIN trips tr ON tr.id = tx.trip_id
+               WHERE tx.transaction_id = t.id AND tx.state = 'confirmed' ORDER BY tr.start_date DESC, tr.id DESC) tr) AS trips,
+           ${ACCOUNT_NAME("a")} AS account_name,
            a.mask    AS account_mask,
            a.type    AS account_type,
            a.subtype AS account_subtype,
            a.item_id,
            i.institution_name
-    FROM transactions t
+    FROM ${trips.length ? `(SELECT DISTINCT transaction_id FROM trip_transactions WHERE trip_id IN (${marks(trips)}) AND state = 'confirmed') tl
+          CROSS JOIN transactions t ON t.id = tl.transaction_id` : "transactions t"}
     JOIN accounts a ON a.id = t.account_id
     JOIN items i ON i.id = a.item_id
     ${where}
     ORDER BY t.date DESC, t.id DESC
     LIMIT ?`;
   const { results } = await env.DB.prepare(sql).bind(...params).all<TxnRow>();
-  return json(results.map((r) => ({ ...r, pending: Boolean(r.pending), tags: JSON.parse(r.tags) as string[] })));
+  return json(results.map((r) => ({ ...r, pending: Boolean(r.pending), tags: JSON.parse(r.tags) as string[], trips: JSON.parse(r.trips ?? "[]") as { id: number; name: string }[] })));
 }
 
 export async function listTags(env: Env): Promise<Response> {
@@ -255,6 +298,54 @@ export async function listTags(env: Env): Promise<Response> {
     "SELECT tag FROM transaction_tags GROUP BY tag ORDER BY tag",
   ).all<{ tag: string }>();
   return json(results.map((r) => r.tag));
+}
+
+const MAX_BULK_TXNS = 1000;
+
+/** POST /transactions/tags {ids, add?, remove?}: tags added to (or removed from) many transactions at
+ * once (the dashboard's Select). Tags already there stay, an existing tag isn't added twice (tags
+ * are case-insensitive), and a transaction at the 50-tag limit is left as it is. Each id is one
+ * primary-key lookup: nothing scans the transactions. */
+export async function bulkTags(env: Env, request: Request): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await jsonBody(request);
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw unprocessable("body must be JSON: {\"ids\": [...], \"add\": [...], \"remove\": [...]}");
+  }
+  const b = (body ?? {}) as { ids?: unknown; add?: unknown; remove?: unknown };
+  if (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > MAX_BULK_TXNS || !b.ids.every((x) => Number.isInteger(x) && x > 0)) {
+    throw unprocessable(`ids must be a list of 1 to ${MAX_BULK_TXNS} transaction ids`);
+  }
+  const list = (v: unknown, k: string) => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || !v.every((t) => typeof t === "string")) throw unprocessable(`${k} must be a list of tags`);
+    const clean = normaliseTags(v as string[]);
+    if (clean.some((t) => t.length > MAX_TAG_LENGTH)) throw unprocessable(`tags must be at most ${MAX_TAG_LENGTH} characters`);
+    return clean;
+  };
+  const add = list(b.add, "add"), remove = list(b.remove, "remove");
+  if (!add.length && !remove.length) throw unprocessable("add or remove at least one tag");
+  if (add.length > MAX_TAGS_PER_TXN) throw unprocessable(`at most ${MAX_TAGS_PER_TXN} tags per transaction`);
+  const ids = JSON.stringify([...new Set(b.ids as number[])]);
+  const results = await env.DB.batch([
+    ...remove.map((tag) => env.DB.prepare(
+      "DELETE FROM transaction_tags WHERE transaction_id IN (SELECT value FROM json_each(?1)) AND tag = ?2").bind(ids, tag)),
+    // After the existing tags, in order; only for transactions that exist and have room.
+    ...add.map((tag) => env.DB.prepare(
+      `INSERT INTO transaction_tags (transaction_id, tag, position)
+       SELECT t.id, ?2, coalesce((SELECT max(position) + 1 FROM transaction_tags x WHERE x.transaction_id = t.id), 0)
+       FROM json_each(?1) j JOIN transactions t ON t.id = j.value
+       WHERE (SELECT count(*) FROM transaction_tags x WHERE x.transaction_id = t.id) < ${MAX_TAGS_PER_TXN}
+       ON CONFLICT (transaction_id, tag) DO NOTHING`).bind(ids, tag)),
+  ]);
+  const changed = results.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
+  if (changed) await markIfLeftOutTags(env, [...add, ...remove]);   // CFA follows a left-out tag within minutes
+  const { results: rows } = await env.DB.prepare(
+    `SELECT t.id, (SELECT json_group_array(tag) FROM (SELECT tag FROM transaction_tags tt WHERE tt.transaction_id = t.id ORDER BY tt.position)) AS tags
+     FROM json_each(?1) j JOIN transactions t ON t.id = j.value`).bind(ids).all<{ id: number; tags: string }>();
+  return json({ changed, transactions: rows.map((r) => ({ id: r.id, tags: JSON.parse(r.tags) as string[] })) });
 }
 
 export async function setTags(env: Env, request: Request, txnId: number): Promise<Response> {
@@ -275,12 +366,18 @@ export async function setTags(env: Env, request: Request, txnId: number): Promis
 
   const exists = await env.DB.prepare("SELECT id FROM transactions WHERE id = ?").bind(txnId).first();
   if (!exists) throw new HttpError(404, "transaction not found");
+  const before = (await env.DB.prepare("SELECT tag FROM transaction_tags WHERE transaction_id = ?").bind(txnId).all<{ tag: string }>()).results.map((r) => r.tag);
 
-  // One batch = one transaction: replace the row's tags atomically.
+  // One batch = one transaction: replace the row's tags atomically. Tags it keeps keep their row
+  // (and so a trip's mark, transaction_tags.trip_id: docs/trips.md §18); tag is COLLATE NOCASE.
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM transaction_tags WHERE transaction_id = ?").bind(txnId),
+    env.DB.prepare("DELETE FROM transaction_tags WHERE transaction_id = ? AND tag NOT IN (SELECT value FROM json_each(?))").bind(txnId, JSON.stringify(clean)),
     ...clean.map((tag, i) =>
-      env.DB.prepare("INSERT INTO transaction_tags (transaction_id, tag, position) VALUES (?, ?, ?)").bind(txnId, tag, i)),
+      env.DB.prepare(`INSERT INTO transaction_tags (transaction_id, tag, position) VALUES (?, ?, ?)
+                      ON CONFLICT (transaction_id, tag) DO UPDATE SET tag = excluded.tag, position = excluded.position`).bind(txnId, tag, i)),
   ]);
+  const low = (l: string[]) => new Set(l.map((t) => t.toLowerCase()));
+  const was = low(before), now = low(clean);
+  await markIfLeftOutTags(env, [...before.filter((t) => !now.has(t.toLowerCase())), ...clean.filter((t) => !was.has(t.toLowerCase()))]);
   return json({ id: txnId, tags: clean });
 }

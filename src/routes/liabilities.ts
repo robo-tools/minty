@@ -100,7 +100,7 @@ export async function complete(env: Env, config: Config, request: Request, email
     AND used_at IS NULL AND released_at IS NULL AND expires_at > ${NOW}`;
   const session = await env.DB.prepare(`SELECT item_id FROM link_sessions WHERE ${valid}`).bind(id, email).first<{ item_id: number }>();
   if (!session) throw new HttpError(409, "This statement connection expired or was already completed. Start it again.");
-  const item = await env.DB.prepare("SELECT * FROM items WHERE id=?").bind(session.item_id).first<ItemRow>();
+  const item = await env.DB.prepare("SELECT * FROM items WHERE products <> 'manual' AND id=?").bind(session.item_id).first<ItemRow>();
   if (!item) throw new HttpError(404, "bank not found");
   if (!env.TOKEN_ENC_KEY || !config.accountOwner.has(item.plaid_account) || !isConfigured(env, config, item.plaid_account)) {
     throw new HttpError(409, "This bank's Plaid keys are not configured. Check setup before trying again.");

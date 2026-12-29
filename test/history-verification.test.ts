@@ -287,7 +287,7 @@ describe("legacy history verification", () => {
     expect(await savedTransaction()).toEqual({ ...before, category: paymentCategory.primary,
       category_detailed: paymentCategory.detailed, category_confidence: paymentCategory.confidence_level });
     expect((await env.DB.prepare("SELECT * FROM accounts").all()).results).toEqual(accountsBefore);
-    expect((await env.DB.prepare("SELECT * FROM transaction_tags").all()).results).toEqual([{ transaction_id: before.id, tag: "fictitious-tag", position: 0 }]);
+    expect((await env.DB.prepare("SELECT * FROM transaction_tags").all()).results).toEqual([{ transaction_id: before.id, tag: "fictitious-tag", position: 0, trip_id: null }]);
     const itemAfter = await getItem();
     for (const key of Object.keys(itemBefore).filter(key => !key.startsWith("transactions_verified_"))) expect(itemAfter[key]).toEqual(itemBefore[key]);
     expect(await count("history_verification_pages")).toBe(0);

@@ -1,4 +1,4 @@
-// Reading statement PDFs on the device, shared by Bills (bills.js, docs/bills.md) and BAM (bam.js,
+// Reading statement PDFs on the device, shared by Invoices (invoices.js, docs/bills.md) and BAM (bam.js,
 // docs/bam.md). The PDFs never leave the device: each is fingerprinted (SHA-256), and only the
 // new ones are read with pdf.js (public/vendor/pdfjs, never a CDN) and handed to the view's own
 // parser. Loaded on demand with import(), so pages that never read a PDF never load it.
@@ -32,8 +32,8 @@ const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, 
 
 let pdfjsReady = null;
 function pdfjs() {
-  pdfjsReady ??= import(new URL("vendor/pdfjs/pdf.min.mjs", document.baseURI).href).then(lib => {
-    lib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", document.baseURI).href;
+  pdfjsReady ??= import(new URL("vendor/pdfjs/pdf.min.mjs", import.meta.url).href).then(lib => {
+    lib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
     return lib;
   });
   return pdfjsReady;

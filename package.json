@@ -13,7 +13,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:seed:local": "node scripts/seed.mjs > .wrangler/seed.sql && wrangler d1 execute DB --local --file .wrangler/seed.sql",
     "test": "vitest run",
-    "typecheck": "wrangler types >/dev/null && tsc --noEmit",
+    "typecheck": "wrangler types && tsc --noEmit",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

@@ -15,6 +15,7 @@ test('upstream bridge preserves every existing row and foreign key', () => {
     db.exec('PRAGMA foreign_keys=ON');
     for (const file of old) db.exec(sql(file));
     db.exec(`
+      INSERT INTO app_state (key,value) VALUES ('fixture','preserve');
       INSERT INTO items(id,owner,plaid_account,plaid_item_id,access_token_enc,txn_cursor,
         transactions_verified_start_date,transactions_verified_end_date,transactions_verified_at)
         VALUES(7,'me','me_primary','fixture-item','encrypted-fixture','saved-cursor','2026-08-01','2026-10-16','verified');
@@ -43,13 +44,23 @@ test('upstream bridge preserves every existing row and foreign key', () => {
       const columns=db.prepare(`PRAGMA table_info("${name}")`).all().map(c=>`"${c.name}"`).join(',');
       return {name,columns,rows:db.prepare(`SELECT ${columns} FROM "${name}"`).all()};
     });
-    db.exec('BEGIN'); db.exec(sql(bridge)); db.exec('COMMIT');
-    for(const {name,columns,rows} of before) assert.deepEqual(db.prepare(`SELECT ${columns} FROM "${name}"`).all(),rows,name);
+    for (const file of files.filter(f => f >= bridge)) {
+      db.exec('BEGIN'); db.exec(sql(file)); db.exec('COMMIT');
+    }
+    // 0023 intentionally queues the existing balance history for a net worth rebuild.
+    assert.equal(db.prepare("SELECT value FROM app_state WHERE key='networth_dirty'").get().value, '1');
+    for (const {name,columns,rows} of before) {
+      const filter = name === "app_state" ? " WHERE key <> 'networth_dirty'" : "";
+      assert.deepEqual(db.prepare(`SELECT ${columns} FROM "${name}"${filter}`).all(), rows, name);
+    }
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('SELECT products FROM items WHERE id=7').get().products,'transactions');
     assert.equal(db.prepare('SELECT view FROM accounts WHERE id=31').get().view,null);
     assert.equal(db.prepare('SELECT account_id FROM card_statements WHERE id=101').get().account_id,91);
-    for(const table of ['point_balances','monthly_totals','net_worth','investment_sync','holdings','investment_txns'])
+    assert.equal(db.prepare('SELECT marked_paid_at FROM card_statements WHERE id=101').get().marked_paid_at, null);
+    assert.equal(db.prepare('SELECT authorized_date FROM transactions WHERE id=53').get().authorized_date, null);
+    assert.equal(db.prepare('SELECT is_manual FROM accounts WHERE id=31').get().is_manual, 0);
+    for(const table of ['bills','sub_offers','trips','analytics_exclusions','point_balances','monthly_totals','net_worth','investment_sync','holdings','investment_txns'])
       assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n,0);
   } finally { db.close(); }
 });

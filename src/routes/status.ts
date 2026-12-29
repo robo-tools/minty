@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { PLAID_ITEM } from "../accounts";
 import { type Config, keyState, secretNames } from "../config";
 import { fernetDecrypt, fernetEncrypt } from "../fernet";
 import { plaidHost } from "../plaid";
@@ -6,12 +7,15 @@ import { json } from "../http";
 import { bankHealth, bankRows, syncHealth } from "../health";
 import { DEFAULT_READ_BUDGET, LIMITERS, readBudget, readsToday } from "../limits";
 import { tokenKeys } from "../token-key";
+import { IMMICH_PERMISSIONS, immichCheck } from "../immich";
+import { callsToday, flightsOn } from "../flights";
+import { keepDays } from "../files";
 
 /** GET /status: setup checks for the household, shown on the /add-user page. Behind Access like
  * every API route; reports only whether things are set, never values. */
 
 /** Must list every file in d1/migrations (a test checks this). */
-export const EXPECTED_MIGRATIONS = ["0001_init.sql", "0002_sync_pages.sql", "0003_account_owner.sql", "0004_sync_restart.sql", "0005_bank_health.sql", "0006_card_benefits.sql", "0007_read_indexes.sql", "0008_app_state.sql", "0009_link_sessions.sql", "0010_card_statements.sql", "0011_bill_payment_coverage.sql", "0012_card_display_preferences.sql", "0013_history_verification.sql", "0014_upstream_features.sql"];
+export const EXPECTED_MIGRATIONS = ["0001_init.sql", "0002_sync_pages.sql", "0003_account_owner.sql", "0004_sync_restart.sql", "0005_bank_health.sql", "0006_card_benefits.sql", "0007_read_indexes.sql", "0008_app_state.sql", "0009_link_sessions.sql", "0010_card_statements.sql", "0011_bill_payment_coverage.sql", "0012_card_display_preferences.sql", "0013_history_verification.sql", "0014_upstream_features.sql", "0015_household_bills.sql", "0016_statement_marks.sql", "0017_account_names.sql", "0018_statement_estimated.sql", "0019_analytics_exclusions.sql", "0020_txn_category_index.sql", "0021_authorized_date.sql", "0022_benefit_credit_periods.sql", "0023_manual_accounts.sql", "0024_sub.sql", "0025_jet.sql", "0026_trip_tags.sql", "0027_trip_journal.sql", "0028_trip_codes.sql", "0029_trip_photos.sql", "0030_trip_item_card.sql", "0031_trip_item_geo.sql", "0032_trip_item_geo_redo.sql", "0033_flight_status.sql", "0034_trip_files.sql", "0035_flight_status_calls.sql"];
 
 interface Check { id: string; ok: boolean; level: "error" | "warn"; message: string; fix?: string }
 
@@ -66,7 +70,9 @@ export async function status(env: Env, config: Config, email: string): Promise<R
   add((await tokenKeyWorks(env.TOKEN_ENC_KEY))
     ? { id: "token_key", ok: true, level: "error", message: "TOKEN_ENC_KEY is set." }
     : { id: "token_key", ok: false, level: "error", message: "TOKEN_ENC_KEY is missing or not a valid key, so banks can't be linked.",
-        fix: "Add a secret TOKEN_ENC_KEY. Generate one with: openssl rand -base64 32 | tr '+/' '-_'" });
+        fix: "Add a secret TOKEN_ENC_KEY. No terminal needed: \"Make an encryption key\" on + Add user generates one on this device; " +
+             "save it in your password manager, then in Cloudflare (Variables and secrets → + Add, type Secret) paste it as TOKEN_ENC_KEY and Deploy. " +
+             "(Or in a terminal: openssl rand -base64 32 | tr '+/' '-_')" });
 
   // Changing the key (SETUP.md, "Changing the encryption key"): only shown while
   // TOKEN_ENC_KEY_PREVIOUS is set, until every stored token is on the new key.
@@ -109,8 +115,10 @@ export async function status(env: Env, config: Config, email: string): Promise<R
     if (!set.length) {
       const n = secretNames(accounts[0]);
       add({ id: `plaid_keys_${key}`, ok: false, level: "warn", message: `${label}: no Plaid keys yet, so they can't link banks.`,
-            fix: `Add secrets ${n.clientId} and ${n.secret}` +
-                 (accounts.length > 1 ? ` (more Plaid accounts go in the next slots: ${accounts.slice(1).map(slotOf).join(", ")}).` : ".") });
+            fix: `No terminal needed: copy the client_id and the Production secret from the Plaid dashboard (Developers → Keys), ` +
+                 `then in Cloudflare (Workers & Pages → minty → Settings → Variables and secrets → + Add, type Secret) paste them as ` +
+                 `${n.clientId} and ${n.secret}, and click Deploy. "Add keys" next to ${label} under Current users lists the names to copy` +
+                 (accounts.length > 1 ? `; more Plaid accounts go in the next slots (${accounts.slice(1).map(slotOf).join(", ")}).` : ".") });
     } else {
       const unused = accounts.filter((a) => keyState(env, config, a) === "missing").map(slotOf);
       add({ id: `plaid_keys_${key}`, ok: true, level: "warn",
@@ -122,7 +130,7 @@ export async function status(env: Env, config: Config, email: string): Promise<R
       const n = secretNames(a);
       add({ id: `plaid_keys_partial_${a}`, ok: false, level: "error",
             message: `${label}: slot ${slotOf(a)} has only one of its two Plaid keys, so it's skipped.`,
-            fix: `Set both ${n.clientId} and ${n.secret}, or remove the one that's there.` });
+            fix: `Set both ${n.clientId} and ${n.secret} in Cloudflare (Variables and secrets, type Secret, pasted from Plaid's Developers → Keys), or remove the one that's there.` });
     }
   }
 
@@ -136,7 +144,7 @@ export async function status(env: Env, config: Config, email: string): Promise<R
         fix: "Redeploy (npm run deploy applies migrations), or run: npx wrangler d1 migrations apply DB --remote" }
     : { id: "migrations", ok: true, level: "error", message: "Database schema is up to date." });
 
-  const { results: counts } = await env.DB.prepare("SELECT status, count(*) AS n FROM items GROUP BY status")
+  const { results: counts } = await env.DB.prepare(`SELECT status, count(*) AS n FROM items WHERE ${PLAID_ITEM("items")} GROUP BY status`)
     .all<{ status: string; n: number }>().catch(() => ({ results: [] as { status: string; n: number }[] }));
   const byStatus = Object.fromEntries(counts.map((r) => [r.status, r.n]));
   // Plaid keys for someone who isn't in MINTY_USERS (e.g. set up for a second person who was never
@@ -156,7 +164,7 @@ export async function status(env: Env, config: Config, email: string): Promise<R
   // Banks whose credential set is gone (person removed from MINTY_USERS, slot removed from
   // PLAID_SLOTS) or has no keys any more: sync skips them, so say so instead of failing silently.
   const { results: perAccount } = await env.DB.prepare(
-    "SELECT plaid_account, count(*) AS n FROM items WHERE status IN ('good', 'login_required') GROUP BY plaid_account",
+    `SELECT plaid_account, count(*) AS n FROM items WHERE status IN ('good', 'login_required') AND ${PLAID_ITEM("items")} GROUP BY plaid_account`,
   ).all<{ plaid_account: string; n: number }>().catch(() => ({ results: [] as { plaid_account: string; n: number }[] }));
   const stranded = perAccount.filter((r) => !config.accountOwner.has(r.plaid_account) || keyState(env, config, r.plaid_account) !== "set");
   if (stranded.length) {
@@ -165,6 +173,21 @@ export async function status(env: Env, config: Config, email: string): Promise<R
       ? "no keys" : "not in MINTY_USERS / PLAID_SLOTS"})`).join(", ");
     add({ id: "items_stranded", ok: false, level: "error", message: `${total} bank(s) can't sync: ${why}.`,
           fix: "Restore that person / slot and its keys. Banks stay with the Plaid account they were linked under." });
+  }
+
+  // Holders and beneficiaries (docs/accounts.md §5) naming a person no longer in MINTY_USERS. Only
+  // accounts that have any are read (a few), and the keys checked here, not in SQL.
+  const { results: related } = await env.DB.prepare(
+    "SELECT holders, beneficiary FROM accounts WHERE holders <> '[]' OR beneficiary IS NOT NULL").all<{ holders: string; beneficiary: string | null }>()
+    .catch(() => ({ results: [] as { holders: string; beneficiary: string | null }[] }));
+  const gone = new Set<string>();
+  for (const r of related) {
+    try { for (const k of JSON.parse(r.holders) as string[]) if (!config.users.has(k)) gone.add(k); } catch { /* not a list: shown as no holders */ }
+    try { const b = r.beneficiary ? JSON.parse(r.beneficiary) : null; if (typeof b?.key === "string" && !config.users.has(b.key)) gone.add(b.key); } catch { /* likewise */ }
+  }
+  if (gone.size) {
+    add({ id: "holders_unknown", ok: false, level: "warn", message: `Some accounts name ${[...gone].join(", ")} as a holder or beneficiary, who isn't in MINTY_USERS.`,
+          fix: "Add them back to MINTY_USERS, or change those accounts' holders in Accounts." });
   }
 
   // A bank link that stopped after its session was claimed (src/routes/link.ts): Plaid may have
@@ -196,7 +219,7 @@ export async function status(env: Env, config: Config, email: string): Promise<R
             (SELECT count(DISTINCT t.account_owner) FROM transactions t JOIN accounts a ON a.id = t.account_id
               WHERE a.item_id = i.id AND t.account_owner IS NOT NULL) AS distinct_members
      FROM items i
-     WHERE i.status IN ('good', 'login_required')
+     WHERE i.status IN ('good', 'login_required') AND ${PLAID_ITEM("i")}
        AND (i.institution_name LIKE 'American Express%' OR EXISTS (
              SELECT 1 FROM transactions t JOIN accounts a ON a.id = t.account_id
              WHERE a.item_id = i.id AND t.account_owner IS NOT NULL))
@@ -228,7 +251,7 @@ export async function status(env: Env, config: Config, email: string): Promise<R
   // never stops transaction sync, so these are warnings.
   const statementIssues = await env.DB.prepare(
     `SELECT ss.item_id, ss.status, ss.last_error, i.institution_name FROM liability_sync ss JOIN items i ON i.id = ss.item_id
-     WHERE ss.status IN ('consent_required', 'unsupported', 'error') ORDER BY ss.item_id`).all<{ item_id: number; status: string; last_error: string | null; institution_name: string | null }>()
+     WHERE ${PLAID_ITEM("i")} AND ss.status IN ('consent_required', 'unsupported', 'error') ORDER BY ss.item_id`).all<{ item_id: number; status: string; last_error: string | null; institution_name: string | null }>()
     .then((r) => r.results).catch(() => []);
   for (const r of statementIssues) {
     const bank = r.institution_name ?? "A bank";
@@ -241,6 +264,35 @@ export async function status(env: Env, config: Config, email: string): Promise<R
       : { id: `statements_${r.item_id}`, ok: false, level: "warn", message: `${bank}: fetching statement details failed (${r.last_error ?? "error"}). Minty retries every hour.` });
   }
   if (sync) add({ id: "sync", level: "warn", ...sync });
+
+  // Kos: attachments (docs/trips.md §38): in R2 when it's bound; else each device keeps its own
+  {
+    const n = await env.DB.prepare("SELECT count(*) AS n, coalesce(sum(size), 0) AS bytes FROM trip_files").first<{ n: number; bytes: number }>().catch(() => null);
+    const days = keepDays(env), keep = days ? `removed ${days} days after their trip ends` : "kept until deleted (ATTACHMENTS_KEEP_DAYS is 0)";
+    checks.push(env.FILES
+      ? { id: "attachments", ok: true, level: "warn", message: `Kos's attachments are in R2: ${n?.n ?? 0} file${n?.n === 1 ? "" : "s"}, ${((n?.bytes ?? 0) / 1048576).toFixed(1)} MB (10 GB free), ${keep}.` }
+      : { id: "attachments", ok: true, level: "warn", message: "Kos keeps attachments on each device only: R2 isn't switched on for this Minty.", fix: "Cloudflare dashboard → R2 → turn it on (it asks for a card; 10 GB a month is free), then redeploy: the next deploy makes the minty-files bucket." });
+  }
+  // Kos: live flight status (docs/trips.md §32), only when the key is set; this page never calls FlightAware
+  if (env.FLIGHT_STATUS_KEY) {
+    const on = flightsOn(env), used = on ? await callsToday(env) : 0;
+    checks.push(on ? { id: "flights", ok: true, level: "warn", message: `Kos asks FlightAware for live flight status and look-ups: ${used} of today's ${env.FLIGHT_STATUS_CALLS_PER_DAY?.trim() || 50} calls used.` }
+      : { id: "flights", ok: false, level: "warn", message: `FLIGHT_STATUS_PROVIDER "${env.FLIGHT_STATUS_PROVIDER}" isn't one Kos knows, so flight status is off.`, fix: "Set FLIGHT_STATUS_PROVIDER to aeroapi, or delete it (aeroapi is the default)." });
+  }
+  // Kos: exact places (docs/trips.md §31), only when the key is set; this page never calls LocationIQ
+  if (env.LOCATIONIQ_KEY) checks.push({ id: "locationiq", ok: true, level: "warn", message: "Kos looks up bookings' exact places with LocationIQ (a few each quiet sync run, and each booking saved without one)." });
+  // Kos K2 (docs/trips.md §25): only when Immich is set up. The cron checks the key once a day; this
+  // page never calls Immich.
+  const im = await immichCheck(env).catch(() => ({ set_up: false }) as Awaited<ReturnType<typeof immichCheck>>);
+  if (im.set_up) {
+    add(!im.checked_at
+      ? { id: "immich", ok: true, level: "warn", message: "Immich is set up; the next quiet sync run (within about 10 minutes) checks its key." }
+      : im.error
+      ? { id: "immich", ok: false, level: "warn", message: `Immich: ${im.error}`, fix: "Check IMMICH_URL (an address Cloudflare can reach, e.g. a Cloudflare Tunnel's) and IMMICH_API_KEY; behind Cloudflare Access, IMMICH_ACCESS_CLIENT_ID and IMMICH_ACCESS_CLIENT_SECRET too." }
+      : im.missing?.length
+      ? { id: "immich", ok: false, level: "warn", message: `Immich's API key is missing ${im.missing.join(", ")}.`, fix: `In Immich: Account Settings → API Keys, edit the key to have ${IMMICH_PERMISSIONS.join(", ")}.` }
+      : { id: "immich", ok: true, level: "warn", message: "Immich: the key works and has what Kos needs for trip albums." });
+  }
 
   return json({ backend: "workers", plaid_env: plaidEnv, checks, items: byStatus });
 }

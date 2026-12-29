@@ -99,6 +99,21 @@ function historyVerificationNotice(bank) {
 const bankFor = card => data.banks.find(b => b.id === card.item_id);
 const cardKey = card => card.transaction_account_id != null ? `account:${card.transaction_account_id}` : `card:${card.id}`;
 const paymentLabel = remaining => remaining === 0 ? "Estimated covered" : "Estimated remaining full statement";
+function paymentMark(id, date, marked) {
+  if (!id || !date) return "";
+  return `<div class="bill-actions"><button type="button" class="quiet" data-mark-statement="${id}" data-issue="${esc(date)}" data-paid-next="${!marked}">${marked ? "Undo paid mark" : "Mark statement paid"}</button>
+    <span class="sub">${marked ? "Marked paid here. Excluded from upcoming totals." : "Local note only. No payment will be sent."}</span></div>`;
+}
+document.addEventListener("click", async e => {
+  const button = e.target.closest("[data-mark-statement]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api("/liabilities/paid", {statement_id:Number(button.dataset.markStatement), issue_date:button.dataset.issue, paid:button.dataset.paidNext === "true"});
+    await load();
+    if ($("historyCard").value) await history();
+  } catch (error) { $("notice").textContent = error.message; button.disabled = false; }
+});
 function paymentBreakdown(summary, currency, statementId, stale = false) {
   const complete = summary?.coverage?.complete && summary.remaining_cents != null && !stale;
   if (!summary) return '<div class="payment-breakdown"><p class="sub">Payment coverage unavailable. The reported statement is excluded from upcoming totals.</p></div>';
@@ -123,7 +138,7 @@ function eventHtml(event) {
   const state=card ? cardState(card,bankFor(card)) : null;
   const badge=card ? state.label
     : past ? "Past date · review" : bill.recurrence === "monthly" ? "Monthly" : "One time";
-  const detail=card ? `${card.institution_name || "Bank"}${cardEnding(card) ? " · ••"+cardEnding(card) : ""} · ${label(card.owner)}` : `Manual bill · ${label(bill.owner)}`;
+  const detail=card ? `${card.institution_name || "Bank"}${cardEnding(card) ? " · ••"+cardEnding(card) : ""} · ${label(card.owner)}` : `${bill.invoice ? "Invoice" : "Manual bill"} · ${label(bill.owner)}`;
   const unverified=card && event.amount==null;
   const amount=money(unverified ? card.statement_balance_cents : event.amount,event.currency);
   const amountLabel=card ? unverified ? 'Original statement' : paymentLabel(event.amount) : "Bill amount";
@@ -224,7 +239,7 @@ function render() {
     return `<article class="card"><div class="card-head"><div><h3>${esc(cardDisplayName(c))}</h3><p class="sub">${esc(c.institution_name || 'Bank')}${cardEnding(c) ? ' · ••'+esc(cardEnding(c)) : ''} · ${esc(label(c.owner))}</p></div><span class="badge${state.stale || c.is_overdue===1 ? ' warn' : ''}">${esc(state.label)}</span></div>
       ${c.show_usd_balance ? `<dl class="balance-grid"><div><dt>Current balance</dt><dd>${esc(money(c.current_balance_cents,c.currency))}</dd></div>${!c.is_charge_card || c.credit_limit_cents>0 ? `<div><dt>${c.is_charge_card ? 'Reported limit' : 'Credit limit'}</dt><dd>${esc(money(c.credit_limit_cents,c.currency))}</dd></div>` : ''}
       ${!c.is_charge_card ? `<div class="utilization"><dt>Current utilization</dt><dd>${c.current_utilization == null ? 'Unknown' : `${esc(new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(c.current_utilization))}%`}<small>Current balance ÷ reported limit; not credit-bureau utilization.</small></dd></div>` : ''}</dl>` : '<p class="sub">Current balance and limit use another currency and are excluded from this view.</p>'}
-      ${enabled ? `${paymentBreakdown(c.payment_summary,statementUnit,c.statement_id,state.stale)}<dl><div><dt>Original statement balance</dt><dd>${esc(money(c.statement_balance_cents,statementUnit))}<small>Issued ${esc(shortDate(c.statement_issue_date))}</small></dd></div>
+      ${enabled ? `${paymentBreakdown(c.payment_summary,statementUnit,c.statement_id,state.stale)}${paymentMark(c.statement_id,c.statement_issue_date,c.marked_paid_at)}<dl><div><dt>Original statement balance</dt><dd>${esc(money(c.statement_balance_cents,statementUnit))}<small>${c.estimated_issue_date ? "Estimated close " + esc(shortDate(c.estimated_issue_date)) + " (25 days before due)" : "Issued " + esc(shortDate(c.statement_issue_date))}</small></dd></div>
       <div><dt>Reported minimum</dt><dd>${esc(money(c.minimum_payment_cents,statementUnit))}</dd></div><div><dt>Reported payment due date</dt><dd>${esc(shortDate(c.payment_due_date))}</dd></div>
       <div><dt>Next statement · Estimated</dt><dd>${c.estimated_next_statement_date ? esc(shortDate(c.estimated_next_statement_date)) : 'Unavailable'}<small>Forecast date only; no amount predicted.</small></dd></div>
       <div><dt>Last bank-reported payment</dt><dd>${esc(money(c.last_payment_cents,statementUnit))}<small>${esc(shortDate(c.last_payment_date))} · supporting information only</small></dd></div>
@@ -240,8 +255,8 @@ function render() {
   $("historyCard").innerHTML='<option value="">Choose a card</option>'+[...issuerGroups.values()].map(group=>`<optgroup label="${esc(group.issuer)}">${group.cards.map(c=>`<option value="${c.id}">${esc(cardDisplayName(c))} · ${esc(label(c.owner))}</option>`).join('')}</optgroup>`).join('');
   if (historyCards.some(c=>String(c.id)===chosen)) $("historyCard").value=chosen;
   else if (chosen) history();
-  $("manual").innerHTML=scope.bills.length ? scope.bills.map(b=>`<div class="bill"><div><strong>${esc(b.name)}</strong><p class="sub">${esc(money(b.amount_cents,b.currency))} · ${esc(shortDate(b.due_date))}</p><p class="sub">${esc(label(b.owner))} · ${b.archived_at ? 'Archived' : b.paid_at ? 'Marked paid' : b.recurrence==='monthly' ? 'Monthly' : 'One time'}</p></div>
-    <div class="bill-actions">${!b.paid_at && !b.archived_at ? `<button data-paid="${b.id}">Mark paid</button>` : ''}${b.archived_at ? `<button class="quiet" data-restore="${b.id}">Restore</button>` : `<button class="quiet" data-archive="${b.id}">Archive</button>`}</div></div>`).join('') : '<p class="empty">No manual bills yet. Add the bills you want to see alongside your cards.</p>';
+  $("manual").innerHTML=scope.bills.length ? scope.bills.map(b=>`<div class="bill"><div><strong>${esc(b.name)}</strong><p class="sub">${esc(money(b.amount_cents,b.currency))} · ${esc(shortDate(b.due_date))}</p><p class="sub">${esc(label(b.owner))} · ${b.paid_how==='matched' ? 'Possible payment match' : b.archived_at ? 'Archived' : b.paid_at ? 'Marked paid' : b.recurrence==='monthly' ? 'Monthly' : 'One time'}</p></div>
+    <div class="bill-actions">${b.invoice ? '<a href="/?bills">Review invoices</a>' : `${!b.paid_at && !b.archived_at ? `<button data-paid="${b.id}">Mark paid</button>` : ''}${b.archived_at ? `<button class="quiet" data-restore="${b.id}">Restore</button>` : `<button class="quiet" data-archive="${b.id}">Archive</button>`}`}</div></div>`).join('') : '<p class="empty">No manual bills yet. Add the bills you want to see alongside your cards.</p>';
   const messages={disabled:'Not enabled. Add statement and payment details to this existing connection.',pending:'Access confirmed. First update is queued, usually within 10 minutes.',ready:'Statement tracking enabled. Details refresh about daily.',consent_required:'Plaid needs you to approve access or sign in again.',unsupported:"This bank or connection doesn't currently provide supported credit-card details.",error:'The last update failed. Saved details remain visible; another attempt is scheduled.'};
   $("banks").innerHTML=scope.banks.length ? scope.banks.map(b=>`<div class="bank"><div><strong>${esc(b.institution_name || 'Bank')}</strong><p class="sub">${esc(label(b.owner))} · ${esc(messages[b.status] || 'Status unavailable')}</p>
     ${b.synced_at ? `<p class="sub">Statements checked ${esc(stamp(b.synced_at))}</p>` : ''}${b.health?.last_success ? `<p class="sub">Transactions synced ${esc(stamp(b.health.last_success))}</p>` : ''}
@@ -267,9 +282,13 @@ async function load() {
   const version=++loadRequest; clearTimeout(poll); $("reload").disabled=true;
   try {
     const query=$("owner").value ? '?owner='+encodeURIComponent($("owner").value) : '';
-    const [nextData,nextManual]=await Promise.all([api('/liabilities'+query),api('/manual-bills'+query)]);
+    const [nextData,nextManual,invoices]=await Promise.all([api('/liabilities'+query),api('/manual-bills'+query),api('/household-bills')]);
     if (version!==loadRequest) return;
-    data=nextData; manual=nextManual; hasLoaded=true; render(); $("notice").textContent='';
+    const owner=$("owner").value;
+    const imported=invoices.bills.filter(b=>!owner || b.owner===owner).map(b=>({
+      ...b, id:"invoice-"+b.id, name:b.biller, invoice:true, currency:"USD", paid_at:b.paid_at || b.matched?.date,
+    }));
+    data=nextData; manual=[...nextManual,...imported]; hasLoaded=true; render(); $("notice").textContent='';
     if (data.banks.some(b=>b.status==='pending' || b.health?.state==='downloading')) poll=setTimeout(()=>{if (!document.hidden) load();},30000);
   } catch(e) {
     if (version===loadRequest) {
@@ -287,7 +306,7 @@ async function history(append=false) {
     if (version!==historyRequest) return;
     const html=result.statements.filter(s=>s.currency==='USD').map(s=>`<article class="timeline-entry"><time datetime="${esc(s.issue_date)}">${esc(shortDate(s.issue_date))}</time>
       <strong>${esc(money(s.balance_cents,s.currency))} <span class="sub">original statement</span></strong><p class="sub">Payment date ${esc(shortDate(s.payment_due_date))} · Reported minimum ${esc(money(s.minimum_payment_cents,s.currency))}</p>
-      ${paymentBreakdown(s.payment_summary,s.currency,s.id,s.statement_stale)}<p class="sub">First seen ${esc(stamp(s.first_seen_at))}</p></article>`).join('');
+      ${paymentBreakdown(s.payment_summary,s.currency,s.id,s.statement_stale)}${paymentMark(s.id,s.issue_date,s.marked_paid_at)}<p class="sub">First seen ${esc(stamp(s.first_seen_at))}</p></article>`).join('');
     if (append) { if(html) $("history").querySelector('.empty')?.remove(); $("history").insertAdjacentHTML('beforeend',html); } else $("history").innerHTML=html || '<p class="empty">No statements on this page.</p>';
     nextHistory=result.next_before; $("moreHistory").hidden=!nextHistory;
   } catch(e) { if(version===historyRequest) $("history").textContent="Couldn't load history. "+e.message; }

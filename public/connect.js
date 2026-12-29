@@ -57,6 +57,77 @@ async function loadUsers() {
   renderOwners();
 }
 
+// With several people, every list below shows only the person picked under "Whose account?".
+const many = () => USERS.length > 1;
+const mine = list => (many() ? list.filter(x => x.owner === owner) : list);
+const ownerLabel = k => USERS.find(u => u.key === k)?.label ?? k;
+let reconnectItems = [], investmentList = [], connectedItems = [], connectedAccounts = [], connectedLoaded = false;
+let renaming = null;                                     // the account being renamed in the Connected list
+function renderLists() { renderConnected(); renderReconnect(); renderInvestments(); }
+
+// The banks and accounts already linked for the person picked.
+const HEALTH_SHORT = { ok: "Up to date", downloading: "Downloading its history", expiring: "Consent ends soon: reconnect",
+  stalled: "Not syncing lately", reconnect: "Needs you to sign in again", broken: "Stopped: link it again", stranded: "Its Plaid keys are missing" };
+async function loadConnected() {
+  try {
+    const [i, a] = await Promise.all([fetch("/items"), fetch("/accounts?view=all")]);
+    if (i.ok) connectedItems = await i.json();
+    if (a.ok) connectedAccounts = await a.json();
+  } catch {}
+  connectedLoaded = true;
+  renderConnected();
+}
+function renderConnected() {
+  const box = document.getElementById("connected");
+  if (!connectedLoaded) return;
+  const items = mine(connectedItems);
+  const who = many() ? ownerLabel(owner) : null;
+  box.hidden = false;
+  if (!items.length) {
+    box.innerHTML = `<div class="title">${who ? `Connected for ${esc(who)}` : "Connected"}</div><div class="line"><span class="why">Nothing linked yet${who ? ` for ${esc(who)}` : ""}.</span></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="title">${who ? `Connected for ${esc(who)}` : "Connected"} · ${items.length} bank${items.length === 1 ? "" : "s"}</div>` + items.map(i => {
+    const accts = connectedAccounts.filter(a => a.item_id === i.id);
+    const state = i.health?.state ?? "ok";
+    return `<div class="line"><span>${esc(i.institution_name || "Bank")}` +
+      `<span class="why${state === "ok" ? " on" : ""}">${esc(HEALTH_SHORT[state] ?? state)}</span>` +
+      `</span></div>` +
+      accts.map(a => renaming === a.id
+        ? `<form class="acct rename" data-rename-form="${a.id}"><input name="name" maxlength="60" value="${esc(a.name || "")}" aria-label="New name for ${esc(a.name || "this account")}">` +
+          `<button type="submit">Save</button><button type="button" data-rename-cancel>Cancel</button>` +
+          `<span class="why">Plaid calls it ${esc(a.plaid_name || "—")}${a.display_name ? `. <button type="button" class="linkish" data-rename-reset="${a.id}">Use Plaid's name</button>` : ""}</span></form>`
+        : `<div class="acct"><span>${esc(a.name || "Account")}${a.mask ? ` ••${esc(a.mask)}` : ""}${a.in_retirement ? " (EGG)" : ""}</span>` +
+          `<button type="button" class="linkish" data-rename="${a.id}">Rename</button></div>`).join("");
+  }).join("");
+}
+
+// Renaming an account (any account, any person): the name shows everywhere in Minty; Plaid's own
+// name is kept for recognising cards, and a sync never overwrites the new one.
+const connectedBox = document.getElementById("connected");
+connectedBox.addEventListener("click", async e => {
+  const r = e.target.closest("[data-rename]");
+  if (r) { renaming = Number(r.dataset.rename); renderConnected(); connectedBox.querySelector("[data-rename-form] input")?.select(); return; }
+  if (e.target.closest("[data-rename-cancel]")) { renaming = null; return renderConnected(); }
+  const reset = e.target.closest("[data-rename-reset]");
+  if (reset) { await saveName(Number(reset.dataset.renameReset), null); }
+});
+connectedBox.addEventListener("submit", async e => {
+  const f = e.target.closest("[data-rename-form]");
+  if (!f) return;
+  e.preventDefault();
+  await saveName(Number(f.dataset.renameForm), f.elements.name.value);
+});
+async function saveName(id, name) {
+  try {
+    const res = await fetch(`/accounts/${id}/name`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    if (!res.ok) throw new Error(await why(res));
+    renaming = null;
+    setStatus(name ? "Renamed. The new name shows everywhere in Minty." : "Back to Plaid's name.", "ok");
+    loadConnected();
+  } catch (err) { setStatus("Couldn't rename: " + err.message, "err"); }
+}
+
 function renderOwners() {
   // One person: no choice to make, so hide the question (links go to that person).
   const single = USERS.length < 2;
@@ -83,22 +154,29 @@ document.getElementById("owners").addEventListener("click", e => {
   const b = e.target.closest(".owner");
   if (!b) return;
   owner = b.dataset.owner;
-  renderOwners(); renderCapacity();
+  renderOwners(); renderCapacity(); renderLists();
 });
 
 // Banks that need you to sign in again, or whose consent through Plaid ends soon (the dashboard's
 // "Reconnect" links here): repair them with Link update mode.
 async function loadReconnect() {
-  const box = document.getElementById("reconnect");
-  let items = [];
   try {
     const r = await fetch("/items");
-    if (r.ok) items = (await r.json()).filter(i => i.health?.action === "reconnect" || i.status === "login_required");
+    if (r.ok) reconnectItems = (await r.json()).filter(i => i.health?.action === "reconnect" || i.status === "login_required");
   } catch {}
+  // Arriving from the dashboard's Reconnect link: show the person whose bank it is.
+  if (location.hash === "#reconnect" && many() && !mine(reconnectItems).length && reconnectItems.length) {
+    owner = reconnectItems[0].owner;
+    renderOwners(); renderCapacity(); renderLists();
+  }
+  renderReconnect();
+}
+function renderReconnect() {
+  const box = document.getElementById("reconnect");
+  const items = mine(reconnectItems);
   box.hidden = !items.length;
-  const label = k => USERS.find(u => u.key === k)?.label ?? k;
   box.innerHTML = items.length ? `<div class="title">Needs you to sign in again</div>` + items.map(i =>
-    `<div class="line"><span>${esc(i.institution_name || "Bank")} · ${esc(label(i.owner))}` +
+    `<div class="line"><span>${esc(i.institution_name || "Bank")}` +
     `${i.health?.detail ? `<span class="why">${esc(i.health.detail)}</span>` : ""}</span>` +
     `<button type="button" data-reconnect="${i.id}">Reconnect</button></div>`).join("") : "";
   if (items.length && location.hash === "#reconnect") box.scrollIntoView({ block: "center" });
@@ -174,19 +252,20 @@ const INVESTMENT_STATE = {
   error: "Couldn't fetch them; Minty retries every hour.",
 };
 async function loadInvestments() {
+  try { const r = await fetch("/investments"); if (r.ok) investmentList = (await r.json()).filter(b => b.investments !== "off" || b.investment_accounts > 0); } catch {}
+  renderInvestments();
+}
+function renderInvestments() {
   const box = document.getElementById("investments");
-  let banks = [];
-  try { const r = await fetch("/investments"); if (r.ok) banks = await r.json(); } catch {}
-  banks = banks.filter(b => b.investments !== "off" || b.investment_accounts > 0);
+  const banks = mine(investmentList);
   box.hidden = !banks.length;
-  const label = k => USERS.find(u => u.key === k)?.label ?? k;
   box.innerHTML = banks.length ? `<div class="title">Investment accounts (for EGG)</div>` + banks.map(b => {
     const on = b.investments !== "off";
     const action = b.products === "investments" ? ""
       : !on || b.investments === "consent_required"
       ? `<button type="button" data-investments-on="${b.item_id}">Add</button>`
       : `<button type="button" data-investments-off="${b.item_id}">Turn off</button>`;
-    return `<div class="line"><span>${esc(b.bank || "Bank")} · ${esc(label(b.owner))}` +
+    return `<div class="line"><span>${esc(b.bank || "Bank")}` +
       `<span class="why${b.investments === "ready" || b.investments === "pending" ? " on" : ""}">${esc(INVESTMENT_STATE[b.investments] ?? b.investments)}</span></span>${action}</div>`;
   }).join("") : "";
   if (banks.length && location.hash === "#investments") box.scrollIntoView({ block: "center" });
@@ -255,7 +334,7 @@ async function loadStatementConsent() {
   if (!statementItem || !Number.isSafeInteger(statementItem) || statementItem < 1) return;
   document.getElementById("statementConsent").hidden = false;
   document.querySelector("h1").textContent = "Enable statement details";
-  for (const id of ["whoLabel","owners","cap","reconnect","connect"]) document.getElementById(id).hidden = true;
+  for (const id of ["whoLabel","owners","cap","reconnect","connect","connected","connectRetirement","retirementHint","investments"]) document.getElementById(id).hidden = true;
   const back = document.querySelector("a.back"); back.href="/bills"; back.textContent="← Back to Bills";
   const button = document.getElementById("statementConnect");
   try {
@@ -374,6 +453,7 @@ function openLink(entry, receivedRedirectUri) {
           ? "Connected. Its investment accounts arrive within about ten minutes, in EGG on the dashboard (not in the feed)."
           : data.status === "good" ? "Connected. Transactions are syncing." : "Connected (status: " + data.status + ").", "ok");
         loadCapacity();
+        loadConnected();
         loadInvestments();
         connectBtn.disabled = false;
         document.getElementById("connectRetirement").disabled = false;
@@ -418,5 +498,5 @@ function openLink(entry, receivedRedirectUri) {
 
 loadUsers().then(() => {
   if (statementItem) loadStatementConsent();
-  else { loadCapacity(); loadReconnect(); loadInvestments(); }
+  else { loadCapacity(); loadConnected(); loadReconnect(); loadInvestments(); }
 });

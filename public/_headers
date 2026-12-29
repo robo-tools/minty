@@ -18,3 +18,23 @@
 /connect
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.plaid.com/link/v2/stable/link-initialize.js; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://production.plaid.com https://sandbox.plaid.com; manifest-src 'self'; worker-src 'self'; frame-src https://cdn.plaid.com/; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'
+
+# SUB's screenshot reader (docs/sub.md §2a): Tesseract.js runs as WebAssembly, so only this page and
+# its vendored files get 'wasm-unsafe-eval' (the worker's own policy comes from its file's headers).
+# Everything else is the pages' policy; the dashboard's is unchanged.
+/sub-scan
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'
+/vendor/tesseract/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'
+
+# Kos (docs/trips.md §13): its map draws OpenFreeMap's tiles, style, sprites and fonts, so the /kos/
+# pages and the vendored map library (whose worker fetches the tiles under its own file's policy) may
+# reach tiles.openfreemap.org, and nothing else beyond 'self'. Every other page is unchanged.
+/kos/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org https://upload.wikimedia.org https://thumb.wikimedia.org; connect-src 'self' https://tiles.openfreemap.org https://en.wikipedia.org https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'
+/vendor/maplibre/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; manifest-src 'self'; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'

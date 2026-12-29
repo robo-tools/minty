@@ -53,8 +53,9 @@ export async function rateLimited(env: Env, email: string, method: string, url: 
 /** Routes whose reads grow with transaction or balance history: refused once the day's budget is spent. */
 export const isHeavyRead = (method: string, url: URL) =>
   method === "POST" && url.pathname === "/liabilities/verify-history"
-  || method === "GET" && ["/transactions", "/accounts", "/benefits", "/liabilities", "/liabilities/history", "/liabilities/payments",
-    "/audit", "/audit/advice", "/retirement"].includes(url.pathname);
+  || method === "GET" && (["/transactions", "/accounts", "/benefits", "/liabilities", "/liabilities/history", "/liabilities/payments",
+    "/audit", "/audit/advice", "/retirement", "/household-bills", "/audit/transactions", "/audit/daily", "/audit/left-out"].includes(url.pathname)
+    || /^\/trips\/\d+\/suggestions$/.test(url.pathname));         // Kos: each booking's price band, over the household's history
 
 /** READ_BUDGET_PER_DAY: unset or blank = the default; "0" = no budget; anything that isn't a whole
  * number = the default, and Setup checks flag it (rather than refusing every request). */

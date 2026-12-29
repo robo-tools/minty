@@ -37,7 +37,7 @@ export const hasEstimate = (card, bank, now = new Date()) => !!statementCurrency
 export function paymentOverview(cards, bills, banks, horizon = 30, now = new Date()) {
   const bankFor = card => banks.find(bank => bank.id === card.item_id);
   const events = [
-    ...cards.filter(card => card.payment_due_date).map(card => ({ kind:"card", date:card.payment_due_date, name:cardDisplayName(card), card,
+    ...cards.filter(card => card.payment_due_date && !card.marked_paid_at).map(card => ({ kind:"card", date:card.payment_due_date, name:cardDisplayName(card), card,
       amount:hasEstimate(card, bankFor(card), now) ? card.payment_summary.remaining_cents : null, currency:statementCurrency(card),
       minimum:cardState(card, bankFor(card), now).stale ? null : card.minimum_payment_cents })),
     ...bills.filter(bill => !bill.paid_at && !bill.archived_at).map(bill => ({kind:"bill", date:bill.due_date, name:bill.name, bill,
@@ -125,6 +125,9 @@ export function upcomingCalendar(cards, bills, banks, horizon = 30, now = new Da
     const reported=[...new Set([card.statement_issue_date,card.next_issue_date].filter(dateOnly))].sort();
     for (const date of reported) byDate.get(date)?.events.push({kind:"statement",date,name:cardDisplayName(card),card,estimated:false,amount:null,currency:null,minimum:null});
     const forecast=card.estimated_next_statement_date, latest=reported.at(-1);
+    const hint=card.estimated_issue_date;
+    if (!reported.length && dateOnly(hint) && hint !== forecast)
+      byDate.get(hint)?.events.push({kind:"statement",date:hint,name:cardDisplayName(card),card,estimated:true,amount:null,currency:null,minimum:null});
     if (dateOnly(forecast) && (!latest || forecast > latest))
       byDate.get(forecast)?.events.push({kind:"statement",date:forecast,name:cardDisplayName(card),card,estimated:true,amount:null,currency:null,minimum:null});
   }
@@ -142,7 +145,7 @@ export function attentionItems(cards, bills, banks, now = new Date()) {
     const bank=banks.find(b=>b.id===card.item_id), summary=card.payment_summary, reasons=[];
     const state=cardState(card,bank,now), days=daysUntil(card.payment_due_date,now);
     if (card.is_overdue === 1) reasons.push("Bank reports overdue");
-    if (days != null && days >= 0 && days <= 7 && (!hasEstimate(card,bank,now) || summary.remaining_cents > 0)) reasons.push(days === 0 ? "Payment date is today" : `Payment date in ${days} day${days===1 ? "" : "s"}`);
+    if (!card.marked_paid_at && days != null && days >= 0 && days <= 7 && (!hasEstimate(card,bank,now) || summary.remaining_cents > 0)) reasons.push(days === 0 ? "Payment date is today" : `Payment date in ${days} day${days===1 ? "" : "s"}`);
     if (card.id == null) reasons.push(card.statement_access ? "This bank has not reported statement details for this card" : "Statement details require Liabilities access");
     else {
       if (state.stale) reasons.push("Statement details need an update");
@@ -156,7 +159,7 @@ export function attentionItems(cards, bills, banks, now = new Date()) {
   for (const bill of bills) {
     const days=daysUntil(bill.due_date,now);
     if (!bill.paid_at && !bill.archived_at && days != null && days >= 0 && days <= 7)
-      items.push({name:bill.name,detail:`Manual bill · ${days===0 ? "due today" : `due in ${days} day${days===1 ? "" : "s"}`} · ${money(bill.amount_cents,bill.currency)}`,target:"manualTitle"});
+      items.push({name:bill.name,detail:`${bill.invoice ? "Invoice" : "Manual bill"} · ${days===0 ? "due today" : `due in ${days} day${days===1 ? "" : "s"}`} · ${money(bill.amount_cents,bill.currency)}`,target:"manualTitle"});
   }
   return items;
 }

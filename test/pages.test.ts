@@ -105,7 +105,7 @@ describe("static pages", () => {
     expect(html).toContain('id="lastSync"');
     expect(html).toContain("latest ${txns.length.toLocaleString()} transactions");
     expect(html).toContain('p.set("before", `${last.date}:${last.id}`)');
-    expect(html).toContain('id="moreBtn">Show more');
+    expect(html).toContain('id="showMore">Show more');
     expect(html).not.toContain('fetch("/sync"');                          // there is no sync endpoint
     expect((await SELF.fetch("https://minty.example.workers.dev/sync-request")).status).toBe(403);   // in run_worker_first
   });
@@ -139,7 +139,187 @@ describe("static pages", () => {
     expect(html).toMatch(/strip\.append\(controls\)/);                                // the same controls, so their state comes along
     expect(html).toMatch(/header\.append\(controls\)/);
     expect(html).toMatch(/header\.style\.minHeight = header\.offsetHeight/);           // the list doesn't jump
-    for (const id of ["tagBtn", "bankBtn", "acctBtn", "dateBtn"]) expect(html).toContain(`.ministrip #${id}::before { -webkit-mask-image:`);
+    // On phones the filters are icon buttons in the header and the strip alike.
+    for (const id of ["tagBtn", "bankBtn", "acctBtn", "dateBtn"]) expect(html).toContain(`  #${id}::before { -webkit-mask-image:`);
+  });
+
+  it("transactions have swipe actions (swipe.js), and the same actions in an opened row", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<script src="/swipe.js" defer></script>');
+    expect(html).toContain("touch-action: pan-y;");                                   // a sideways drag is a swipe; scrolling still works
+    expect(html).toMatch(/feed\.addEventListener\("txnaction"/);                       // swipe.js asks app.js to act
+    for (const act of ["tag", "similar", "bucket", "select"]) expect(html).toContain(`data-act="${act}"`);
+    expect(html).toContain('class="daytotal num"');                                    // each day's net
+    const js = await fetchText("/swipe.js");
+    expect(js).toContain('const TRAIL = [["bucket", "Counts as"], ["similar", "Similar"], ["tag", "Tag"]];');
+    expect(js).toContain('if (e.pointerType === "mouse"');                            // touch and pen only
+    expect(js).not.toMatch(/fetch\(/);                                                 // it never calls the Worker itself
+  });
+
+  it("the cards add up spending from CFA's totals, and say so when they add up what's shown", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<link rel="stylesheet" href="/charts.css" />');
+    expect(html).toContain('<section class="trends" id="trends" hidden');
+    expect(html).toMatch(/fetch\("\/audit\/summary"\)/);
+    expect(html).toContain("shown` : \"none shown\"}");                              // a filter on: "Alex · 42 shown"
+    expect(html).not.toContain("· net</div>");                                         // the old net of whatever was loaded
+    const charts = await fetchText("/charts.js");
+    for (const f of ["function area(", "function donut(", "function stat(", "function wire("]) expect(charts).toContain(f);
+    expect(charts).not.toMatch(/fetch\(/);
+  });
+
+  it("the header's pills are one bar with a sliding thumb; ⋯ opens a row of pills", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<div class="pillnav" id="pillNav">');
+    expect(html).toContain('<i class="pn-ind" aria-hidden="true"></i>');
+    expect(html).toMatch(/<div class="pillnav" id="pillNav">[\s\S]*id="abcOpen"[\s\S]*id="eggOpen"[\s\S]*id="moreBtn"[\s\S]*<\/div>\s*<\/div>\s*<\/div>\s*<a class="addlink"/);
+  });
+
+  it("a row's tag box suggests the tags in use, and fills in the best one", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<div class="tagsugg" role="group" aria-label="Tags in use" hidden></div>');
+    expect(html).toMatch(/function tagSuggestions\(txn, typed\)/);
+    expect(html).toContain("input.setSelectionRange(typed.length, input.value.length);");          // the filled-in part is selected
+    expect(html).toContain('allTags.find(x => x.toLowerCase() === typed.toLowerCase()) ?? typed'); // "Sync" adds the existing "sync"
+  });
+
+  it("the Select bar sums up what's selected, and matches it up (reconcile.js), from the rows on the page", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<span class="selsum num" id="selSum"></span>');
+    expect(html).toContain('<div class="selpanel" id="selPanel" hidden');
+    expect(html).toContain('<script src="/reconcile.js" defer></script>');
+    for (const k of ["refunds", "transfers", "partial", "openCharges", "openCredits"]) expect(html).toContain(`"${k}"`);
+    const js = await fetchText("/reconcile.js");
+    expect(js).not.toMatch(/fetch\(|localStorage|indexedDB/);                         // pure: nothing leaves the page
+    expect((await page("/sw.js")).html).toContain('"/reconcile.js"');
+  });
+
+  it("the search box: a clear button once there's text, and ⌘K / Ctrl+K or / to jump to it", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<div class="iosearch" id="qWrap">');
+    expect(html).toContain('<button type="button" class="qclear" id="qClear" aria-label="Clear search" hidden>');
+    expect(html).toMatch(/\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === "k"/);
+    expect(html).toContain(".ministrip .iosearch > :not(input) { display: none; }");    // the strip keeps its icon button
+  });
+
+  it("what's left out of the numbers: switches in CFA, a note under the cards, the shown totals skip it too", async () => {
+    const cfa = await fetchText("/cfa.js");
+    expect(cfa).toContain('<section class="cfa-sec" id="cfaLeftOut"><h3>Left out of the numbers</h3>');
+    expect(cfa).toMatch(/fetch\("\/audit\/exclusions", \{ method: "PUT"/);
+    const { html } = await page("/");
+    expect(html).toContain('<p class="leftout-note" id="leftOutNote" hidden></p>');
+    expect(html).toContain("txns = txns.filter(t => !leftOut(t));");
+    expect(await fetchText("/egg.js")).toContain("a.in_retirement && !a.left_out");
+  });
+
+  it("a category's transactions: the donut's slices and CFA's categories, statements and findings list them", async () => {
+    const cfa = await fetchText("/cfa.js");
+    expect(cfa).toContain("fetch(o.url ?? `/audit/transactions?${q}`)");
+    expect(cfa).toContain("window.MintyCategory = { show: showCategory");
+    expect(cfa).toContain('class="cfa-cat${x.up ? " up" : ""}" role="button"');
+    expect(cfa).toContain('catLink("See the transactions", x.transactions.categories');
+    const charts = await fetchText("/charts.js");
+    expect(charts).toContain('<button type="button" class="dn-eye" data-hide');                 // ⊘ hides; the row itself picks
+    expect(charts).toContain("o.onSelect?.(sel)");
+    const { html } = await page("/");
+    expect(html).toContain('<div class="tr-list cfa-ct" hidden></div>');
+    expect(html).toContain("window.MintyCategory.show(list,");
+  });
+
+  it("the dashboard's panel: Counted or Left out, and 1M by day alongside 6M, 1Y and 2Y", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<button type="button" data-mode="left" aria-pressed="${left}">Left out</button>');
+    expect(html).toContain('const ranges = [{ key: "1M", label: "1M", points: days.map(dayPt) },');
+    expect(html).toMatch(/trendFetch\(`\/audit\/daily\$\{q\(days30\)\}`\)/);
+    expect(html).toMatch(/trendFetch\(`\/audit\/left-out\$\{q\(/);
+    expect(await fetchText("/charts.js")).toContain("o.onRange?.(key);");
+  });
+
+  it("the filter menus open like a drop of liquid: an SVG goo filter, a blob from the button to the menu", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<filter id="mintyGoo"');
+    expect(html).toContain(".goo { pointer-events: none; z-index: 19; filter: url(#mintyGoo)");
+    expect(html).toMatch(/if \(open && !was\) gooOpen\(d\); else if \(!open && was\) gooClose\(d\);/);
+    expect(html).toContain(".ministrip #ownerSeg:not(.open)");                            // the strip's picker rules leave the Tags menu's Any/All alone
+  });
+
+  it("the Select Summary breaks the selection down in a bar chart: by month, year, bank, card, person or tag, split by another", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('const BREAK = [["month", "Month"], ["year", "Year"], ["bank", "Bank"], ["card", "Card"], ["member", "Card member"], ["person", "Person"], ["tag", "Tag"]];');
+    expect(html).toContain("if (!rows.some(t => t.account_owner)) n.member = 0;");   // offered only with card members in the selection
+    expect(html).toContain("C.barchart(chart, {");
+    expect(html).toContain('n.person > 1 && by !== "person" ? "person" : n.tag > 1 && by !== "tag" ? "tag" : "none"');   // split by people, else tags
+    const charts = await fetchText("/charts.js");
+    expect(charts).toContain("function barchart(el, o)");
+    expect(await fetchText("/reconcile.js")).toContain("function breakdown(rows, by, split");
+  });
+
+  it("the Tags menu lists Plaid's categories too, and filters by them", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<div class="tagopts" id="catOpts" role="group" aria-label="Categories"></div>');
+    expect(html).toContain('for (const c of state.categories) p.append("category", c);');
+    expect(html).toContain('const PLAID_CATEGORIES = ["INCOME", "TRANSFER_IN"');
+  });
+
+  it("a filter menu's Clear unticks its boxes too (a list that didn't change is set back, not redrawn)", async () => {
+    const { html } = await page("/");
+    expect(html).toContain("for (const box of el.querySelectorAll(\"input[type=checkbox]\")) box.checked = box.defaultChecked;");
+    expect(html).not.toContain("opts.dataset.html !== html");                              // every list goes through fillOpts
+  });
+
+  it("ABC lists each benefit's credits with Count in, to put one in another period", async () => {
+    const abc = await fetchText("/abc.js");
+    expect(abc).toContain("function creditsHTML(c, b)");
+    expect(abc).toContain('put("/benefits/credits", {');
+  });
+
+  it("the dashboard's area chart says what it shows, for the range picked", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('`${what} each day · last 30 days` : `${what} each month');
+    expect(await fetchText("/charts.js")).toContain('<div class="ia-label"></div>');
+  });
+
+  it("the dashboard cards show this month's running total against this year's average month", async () => {
+    const { html } = await page("/");
+    expect(html).toContain("pace: cardDays ? paceOf(k, s, L, day, dim, A) : null,");
+    // the % is the pace against an average month this year; last year's month is the grey area
+    expect(html).toContain("delta: vs ? pace / A.avg - 1 : null,");
+    expect(html).toContain("cardLastYear = l?.people ?? null;");
+    expect(html).toMatch(/split: "owner"/);                                               // one request for every card's days
+    const charts = await fetchText("/charts.js");
+    expect(charts).toContain('<path class="sc-avgline"');
+  });
+
+  it("the Select Summary has an Off by box: refunds short by a set amount, like a cancellation fee", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<input id="spOffBy" type="text" inputmode="decimal"');
+    expect(html).toContain("R.summarize(rows, { offBy: sumOffBy })");
+    expect(await fetchText("/reconcile.js")).toContain("const lessFee = [];");
+    expect(await fetchText("/reconcile.js")).toContain("const chains = [];");               // changed (up or down), then refunded
+    expect(html).toContain("chains: s.chains.flatMap(c => [c.charge.id, c.change.id, c.refund.id])");
+  });
+
+  it("pull to refresh asks for a sync like the logo, and never syncs itself", async () => {
+    const js = await fetchText("/swipe.js");
+    expect(js).toContain('new CustomEvent("minty:pullrefresh"');
+    expect(js).toContain("{ passive: true }");
+    expect(js).not.toContain("passive: false");                                        // scrolling never waits on it
+    expect(js).not.toMatch(/fetch\(/);
+    const { html } = await page("/");
+    expect(html).toMatch(/document\.addEventListener\("minty:pullrefresh", e => e\.detail\.wait\(refreshAll\(\)\)\)/);
+    expect(html).toContain('fetch("/sync-request", { method: "POST" })');            // records a request; the cron syncs
+    expect(html).toContain("@media (hover: none) { html { overscroll-behavior-y: none; } }");
+  });
+
+  it("on phones the header is compact: logo, count and theme on one line, the links on the next, Add in the ⋯ menu", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('grid-template-areas: "brand count theme" "links links links";');
+    expect(html).toContain('<a class="phoneonly" href="/connect" title="Link a bank, card or retirement account">+ Add account');
+    expect(html).toContain('<a class="phoneonly" href="/add-user" title="People, Plaid keys and Setup checks">+ Add user');
+    expect(html).toContain(".links .addlink { display: none; }");
+    // A bank's warning is one line; a tap on it shows what it means.
+    expect(html).toContain(".health .hl:not(.open) .what, .health .hl:not(.open) .code { display: none; }");
+    expect(html).toMatch(/closest\(".hl"\)\.classList\.toggle\("open"\)/);
   });
 
   it("dashboard has a Dates menu with quick ranges, like the other filters", async () => {
@@ -147,8 +327,9 @@ describe("static pages", () => {
     expect(html).toContain('id="dateBtn"');
     expect(html).toMatch(/\["datePick", "dateBtn", "dateMenu"\]/);           // opens and closes like Tags / Banks
     for (const r of ["this-month", "last-month", "30", "90", "this-year", "last-year"]) expect(html).toContain(`data-range="${r}"`);
-    expect(html).toContain('<input type="date" id="start" />');
-    expect(html).toContain('<input type="date" id="end" />');
+    expect(html).toContain('<div class="customrange" id="dateCal" aria-label="Pick a range of days"></div>');   // a range calendar (charts.js)
+    expect(html).toMatch(/MintyCharts\?\.calendar\(document\.getElementById\("dateCal"\)/);
+    expect(await fetchText("/charts.js")).toContain("function calendar(el, o)");
   });
 
   it("ABC folds each card and keeps its settings out of the way", async () => {
@@ -194,6 +375,18 @@ describe("static pages", () => {
     for (const gone of ["docker", ".env", "Tailscale", "BACKEND"]) expect(html).not.toContain(gone);
   });
 
+  it("add-user page makes an encryption key on the device: 32 secure random bytes, never sent or stored", async () => {
+    const { html } = await page("/add-user");
+    const gen = html.slice(html.indexOf('$("genKey").addEventListener'), html.indexOf('$("genCopy").addEventListener'));
+    expect(gen).toContain("crypto.getRandomValues(new Uint8Array(32))");
+    for (const leak of ["fetch(", "localStorage", "sessionStorage", "indexedDB"]) expect(gen).not.toContain(leak);
+    // a key made that way is one Minty's encryption takes (src/fernet.ts)
+    const { fernetDecrypt, fernetEncrypt } = await import("../src/fernet");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+    expect(await fernetDecrypt(await fernetEncrypt("check", key), key)).toBe("check");
+  });
+
   it("connect page capacity bars actually render (the fill span is a block)", async () => {
     const { html } = await page("/connect");
     expect(html).toMatch(/\.cap \.fill \{ display:block;/);   // an inline span ignores width/height
@@ -204,6 +397,15 @@ describe("static pages", () => {
     expect(r.status).toBe(403);
     expect((await SELF.fetch("https://minty.example.workers.dev/healthz")).status).toBe(200);
     expect((await SELF.fetch("https://minty.example.workers.dev/health")).status).toBe(403);   // in run_worker_first
+  });
+});
+
+describe("a refused sign-in on the dashboard", () => {
+  it("shows the API's reason (e.g. not in ALLOWED_LOGINS) instead of sample data, which would look like an empty Minty", async () => {
+    const html = await fetchText("/app.js");
+    expect(html).toContain("if (res.status === 401 || res.status === 403) {");
+    expect(html).toContain("notice(refusedText(refused));");
+    expect(html).toContain("can add this email to the Worker's ALLOWED_LOGINS variable");
   });
 });
 
@@ -261,6 +463,20 @@ describe("security headers (docs/security-plan.md, step 4)", () => {
   const raw = async (path: string) => SELF.fetch(`https://minty.example.workers.dev${path}`);
   const csp = (r: Response) => r.headers.get("content-security-policy") ?? "";
 
+  it("SUB's screenshot page and its vendored reader alone get 'wasm-unsafe-eval'; the dashboard's policy doesn't", async () => {
+    for (const path of ["/sub-scan", "/vendor/tesseract/worker.min.js", "/vendor/tesseract/tesseract.min.js"]) {
+      const r = await raw(path);
+      expect(r.status, path).toBe(200);
+      expect(csp(r), path).toContain("script-src 'self' 'wasm-unsafe-eval';");
+      expect(csp(r), path).toContain("frame-ancestors 'none'");
+      expect(csp(r).match(/default-src/g), path).toHaveLength(1);                  // one policy: the pages' own is detached, not added to
+    }
+    for (const path of ["/", "/sub.js", "/sub-parse.js"]) expect(csp(await raw(path)), path).not.toContain("wasm-unsafe-eval");
+    const html = await (await raw("/sub-scan")).text();
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+    expect(html).toContain('<script src="/lock.js"></script>');
+  });
+
   it.each(["/", "/connect", "/add-user"])("%s has no inline script or inline event handler left", async (path) => {
     const html = await (await raw(path)).text();
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);                     // every script is a file
@@ -277,6 +493,11 @@ describe("security headers (docs/security-plan.md, step 4)", () => {
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("referrer-policy")).toBe("same-origin");
     expect(r.headers.get("permissions-policy")).toContain("camera=()");
+  });
+
+  it("the dashboard keeps connect-src 'self': Bills by email goes through Kos, whose policy already allows the Gmail script", async () => {
+    expect(csp(await raw("/"))).toContain("connect-src 'self';");
+    for (const path of ["/", "/add-user", "/connect", "/app.js", "/bills.js", "/invoices.js"]) expect(csp(await raw(path)), path).not.toContain("script.google");
   });
 
   it("/connect has its own policy, with Plaid Link's script, frame and API hosts only", async () => {
@@ -313,7 +534,50 @@ describe("security headers (docs/security-plan.md, step 4)", () => {
   it("the headers file isn't served, and every moved script is in the service worker's shell", async () => {
     expect((await raw("/_headers")).status).toBe(404);
     const sw = await (await raw("/sw.js")).text();
-    expect(sw).toContain('const CACHE = "minty-fork-v7";');                          // installed apps refresh their copy once (v3: Bills)
+    expect(sw).toContain('const CACHE = "minty-fork-v12";');                          // installed apps refresh their copy once (v3: Bills)
     for (const src of MOVED_SCRIPTS) expect(sw, src).toContain(`"${src}"`);
+  });
+});
+
+describe("Bills (docs/bills.md)", () => {
+  it("opens from the ⋯ menu on the dashboard, with a separate household invoices calendar", async () => {
+    const { html } = await page("/");
+    expect(html).toContain('<button type="button" class="pill" id="moreBtn" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu"');
+    expect(html).toContain('<a href="/bills">Bills');
+    expect(html).toContain("data-open-bills");
+    expect(html).toContain('<dialog id="bills" class="abc bills"');
+    expect(html).toContain('<script src="/invoices.js" defer></script>');
+    expect(html).toContain('<link rel="stylesheet" href="/invoices.css" />');
+    const js = await (await SELF.fetch("https://minty.example.workers.dev/invoices.js")).text();
+    expect(js).toContain('fetch("/household-bills")');
+    expect(js).toContain("data-open-bills");
+    const sw = await (await SELF.fetch("https://minty.example.workers.dev/sw.js")).text();
+    for (const f of ["/invoices.js", "/invoices.css"]) expect(sw).toContain(`"${f}"`);
+  });
+
+  it("is a calendar of invoice due dates, and reads bill PDFs with Minty's own pdf.js (never a CDN)", async () => {
+    const js = await (await SELF.fetch("https://minty.example.workers.dev/invoices.js")).text();
+    expect(js).toContain('class="cal" role="grid"');
+    // The PDF reader is shared with BAM (public/pdf-read.js); both load it, and it loads pdf.js,
+    // by relative URLs, so the demo at /demo/ finds its copies.
+    const reader = await (await SELF.fetch("https://minty.example.workers.dev/pdf-read.js")).text();
+    const bam = await (await SELF.fetch("https://minty.example.workers.dev/bam.js")).text();
+    for (const page of [js, bam]) expect(page).toContain('import(new URL("pdf-read.js", document.baseURI).href)');
+    expect(reader).toContain('import(new URL("vendor/pdfjs/pdf.min.mjs", import.meta.url).href)');   // its own file, not the page: Kos at /kos/ loads it too
+    expect(reader).toContain("isEvalSupported: false");
+    for (const f of [js, bam, reader]) expect(f).not.toMatch(/https?:\/\/[^"'\s]*pdf/);
+    for (const f of ["/vendor/pdfjs/pdf.min.mjs", "/vendor/pdfjs/pdf.worker.min.mjs", "/bill-parse.js", "/pdf-read.js", "/points-parse.js"]) {
+      const r = await SELF.fetch(`https://minty.example.workers.dev${f}`);
+      expect(r.status, f).toBe(200);
+      expect(r.headers.get("content-type"), f).toMatch(/javascript/);
+      expect(r.headers.get("content-security-policy"), f).toContain("script-src 'self';");
+    }
+  });
+
+  it("the connect page turns statement details on through Link update mode, and checks the consent after", async () => {
+    const { html } = await page("/connect");
+    expect(html).toContain('id="statementConsent"');
+    expect(html).toContain('fetch("/link/token/liabilities"');
+    expect(html).toContain('fetch("/link/liabilities/complete"');
   });
 });

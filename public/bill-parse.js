@@ -1,5 +1,5 @@
 // Reads a bill's fields from the text of its PDF (Bills, docs/bills.md): the biller, amount due,
-// due date, statement date and the account's last 4 digits. Runs in the browser (bills.js extracts
+// due date, statement date and the account's last 4 digits. Runs in the browser (invoices.js extracts
 // the text with pdf.js; the PDF never leaves the device). Pure, so it's tested in vitest. It's a
 // first guess for the review table: whatever it can't find is left blank for the person to fill in.
 

@@ -116,6 +116,6 @@ export async function runLiabilitiesSync(env: Env): Promise<void> {
     WHERE item_id=(SELECT item_id FROM liability_sync WHERE next_attempt_at <= ${NOW}
       ORDER BY next_attempt_at, item_id LIMIT 1) RETURNING item_id`).first<{ item_id: number }>();
   if (!leased) return;
-  const item = await env.DB.prepare("SELECT * FROM items WHERE id=?").bind(leased.item_id).first<ItemRow>();
+  const item = await env.DB.prepare("SELECT * FROM items WHERE products <> 'manual' AND id=?").bind(leased.item_id).first<ItemRow>();
   if (item) await syncLiabilities(env, loadConfig(env), item);
 }

@@ -16,7 +16,7 @@ export async function verify(env: Env, config: Config, request: Request, url: UR
   if (!value || typeof value !== "object" || Array.isArray(value)) throw unprocessable("body must be a JSON object");
   const id = (value as Record<string, unknown>).item_id;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw unprocessable("item_id must be a positive integer");
-  const item = await env.DB.prepare("SELECT * FROM items WHERE id=?1 AND (?2 IS NULL OR owner=?2)")
+  const item = await env.DB.prepare("SELECT * FROM items WHERE products <> 'manual' AND id=?1 AND (?2 IS NULL OR owner=?2)")
     .bind(id, owner).first<ItemRow>();
   if (!item || !config.users.has(item.owner) || config.accountOwner.get(item.plaid_account) !== item.owner) {
     throw new HttpError(404, "bank not found");

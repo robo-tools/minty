@@ -30,8 +30,8 @@ export async function save(env: Env, config: Config, request: Request, url: URL)
   const nickname = typeof body.nickname === "string" ? body.nickname.trim() || null : null;
   const displayMask = body.display_mask as string | null;
   const source = accountTarget
-    ? "accounts a JOIN items i ON i.id=a.item_id WHERE a.id=?1 AND a.type='credit'"
-    : "card_liabilities a JOIN items i ON i.id=a.item_id WHERE a.id=?1";
+    ? "accounts a JOIN items i ON i.id=a.item_id WHERE i.products <> 'manual' AND a.id=?1 AND a.type='credit'"
+    : "card_liabilities a JOIN items i ON i.id=a.item_id WHERE i.products <> 'manual' AND a.id=?1";
   const target = await env.DB.prepare(`SELECT a.item_id,a.plaid_account_id,i.owner,i.plaid_account
     FROM ${source} AND (?2 IS NULL OR i.owner=?2)`).bind(id, owner).first<Target>();
   if (!target || !config.users.has(target.owner) || config.accountOwner.get(target.plaid_account) !== target.owner) {

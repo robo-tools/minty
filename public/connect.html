@@ -63,6 +63,11 @@
   .status { margin-top:16px; font-size:13.5px; color:var(--muted); min-height:1.2em; text-align:center; }
   .status.ok { color:var(--ok); } .status.err { color:var(--err); }
   .status a { color:inherit; }
+  #statementUnavailable { text-align:left; line-height:1.5; }
+  #statementUnavailable a { display:block; text-align:center; padding:12px; margin-top:16px; border-radius:var(--radius);
+    font-weight:600; background:var(--btn-bg); color:var(--btn-ink); text-decoration:none; }
+  #statementUnavailable a:hover { text-decoration:underline; }
+  #statementConsent:not([hidden]) ~ #status:empty { display:none; }
   .reconnect { border:1px solid var(--err); border-radius:var(--radius); padding:10px 12px; margin-bottom:18px; font-size:13px; }
   .reconnect .title { font-weight:600; color:var(--err); margin-bottom:6px; }
   .reconnect .line { display:flex; justify-content:space-between; align-items:center; gap:10px; }
@@ -110,7 +115,8 @@
     <button type="button" class="connect" id="statementConnect" hidden>Continue with Plaid</button>
     <div id="statementUnavailable" class="status" role="status" hidden>
       <p>Plaid doesn't offer automatic statement balances or due dates for this connection. Transaction sync is unchanged.</p>
-      <p>Use the amount and due date from your statement to <a href="/bills#manualTitle">add a bill under Other bills</a>.</p>
+      <p>You can still put the payment on your calendar. Enter the amount and due date from your statement.</p>
+      <a id="manualStatementBill" href="/bills#add-bill">Add a bill manually</a>
     </div>
   </div>
   <div class="reconnect statements" id="investments" hidden></div>

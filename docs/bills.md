@@ -76,7 +76,9 @@ are display preferences; bank-reported names and account masks remain unchanged.
 
 Under **Statement connections**, choose **Enable statement details** for an existing bank.
 Minty checks Plaid's product list for that connection. If the institution doesn't offer
-Liabilities, use **Other bills → Add bill** with the amount and due date from your statement.
+Liabilities, choose **Add a bill manually**. Minty fills in the bank name and person.
+Enter the amount and due date from your statement, then select **Save bill**. You can
+also open the form from **Other bills → Add bill**.
 If Plaid can't confirm coverage, you can still try opening Link.
 
 **Continue with Plaid** opens Link in update mode and asks for Liabilities consent. This reuses the connection

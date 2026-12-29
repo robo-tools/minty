@@ -292,6 +292,7 @@ async function load() {
       ...b, id:"invoice-"+b.id, name:b.biller, invoice:true, currency:"USD", paid_at:b.paid_at || b.matched?.date,
     }));
     data=nextData; manual=[...nextManual,...imported]; hasLoaded=true; render(); $("notice").textContent='';
+    openLinkedBill();
     if (data.banks.some(b=>b.status==='pending' || b.health?.state==='downloading')) poll=setTimeout(()=>{if (!document.hidden) load();},30000);
   } catch(e) {
     if (version===loadRequest) {
@@ -393,7 +394,26 @@ $("cardDisplayForm").addEventListener('submit',async e=>{
   finally {controls.forEach(control=>control.disabled=false);}
 });
 document.querySelector('main').addEventListener('click',e=>{const button=e.target.closest('[data-payments],[data-more-payments]');if(button)payments(button,button.hasAttribute('data-more-payments'));});
-$("addBill").addEventListener('click',()=>{$("billForm").reset();$("billError").textContent='';$("billOwner").value=$("owner").value || users[0]?.key || '';$("billDialog").showModal();});
+function openBillForm(bank) {
+  const form=$("billForm");
+  form.reset();
+  $("billError").textContent='';
+  $("billOwner").value=bank?.owner || $("owner").value || users[0]?.key || '';
+  const name=form.elements.namedItem('name');
+  name.value=(bank?.institution_name || '').slice(0,name.maxLength);
+  $("billDialog").showModal();
+  form.elements.namedItem(name.value ? 'amount' : 'name').focus();
+}
+function openLinkedBill() {
+  const match=/^#add-bill(?:=(\d+))?$/.exec(location.hash);
+  if (!match || $("billDialog").open) return;
+  // Use only the bank name and owner already loaded by Bills. Never put bill details in the URL.
+  const bank=data.banks.find(b=>b.id===Number(match[1]));
+  window.history.replaceState(window.history.state,'',location.pathname+location.search);
+  openBillForm(bank);
+}
+$("addBill").addEventListener('click',()=>openBillForm());
+window.addEventListener('hashchange',()=>{if(hasLoaded)openLinkedBill();});
 $("cancelBill").addEventListener('click',()=>$("billDialog").close());
 $("billForm").addEventListener('submit',async e=>{
   e.preventDefault();const button=e.target.querySelector('[type="submit"]');button.disabled=true;const fields=Object.fromEntries(new FormData(e.target));

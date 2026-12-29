@@ -584,7 +584,8 @@ describe("Bills (docs/bills.md)", () => {
     const { html } = await page("/connect");
     expect(html).toContain('id="statementConsent"');
     expect(html).toContain('fetch("/link/liabilities/availability"');
-    expect(html).toContain('href="/bills#manualTitle"');
+    expect(html).toContain('href="/bills#add-bill"');
+    expect(html).toContain('"/bills#add-bill=" + statementItem');
     expect(html).toContain('fetch("/link/token/liabilities"');
     expect(html).toContain('fetch("/link/liabilities/complete"');
   });

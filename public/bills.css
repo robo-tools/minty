@@ -109,6 +109,12 @@ p { margin:0; } .eyebrow { font-size:11px; text-transform:uppercase; letter-spac
 .remaining>.badge { margin:6px 0; }
 .calculation { font-size:12px; margin:4px 0 7px; font-variant-numeric:tabular-nums; }
 .payment-breakdown .footnote { margin-top:8px; font-size:11px; }
+.cycle-payments { margin-top:16px; font-size:13px; }
+.cycle-payments summary { cursor:pointer; color:var(--accent); }
+#cycleError { margin-top:12px; font-size:13px; }
+#cycleForm .dialog-actions { justify-content:flex-end; }
+#cycleForm #stopCycle { margin-right:auto; }
+#cycleForm .field input { min-width:0; }
 .coverage-note,.uncertain { color:var(--warn); }
 .coverage-note { font-size:12px; margin-top:7px; }
 .payment-toggle,.more-payments { font-size:11px; padding:5px 9px; margin-top:12px; }

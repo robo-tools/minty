@@ -64,7 +64,8 @@
   .status.ok { color:var(--ok); } .status.err { color:var(--err); }
   .status a { color:inherit; }
   #statementUnavailable { text-align:left; line-height:1.5; }
-  #statementUnavailable a { display:block; text-align:center; padding:12px; margin-top:16px; border-radius:var(--radius);
+  #statementUnavailable a { display:block; text-align:center; padding:12px; margin-top:10px; }
+  #statementUnavailable #trackStatementCycle { border-radius:var(--radius);
     font-weight:600; background:var(--btn-bg); color:var(--btn-ink); text-decoration:none; }
   #statementUnavailable a:hover { text-decoration:underline; }
   #statementConsent:not([hidden]) ~ #status:empty { display:none; }
@@ -115,7 +116,8 @@
     <button type="button" class="connect" id="statementConnect" hidden>Continue with Plaid</button>
     <div id="statementUnavailable" class="status" role="status" hidden>
       <p>Plaid doesn't offer automatic statement balances or due dates for this connection. Transaction sync is unchanged.</p>
-      <p>You can still put the payment on your calendar. Enter the amount and due date from your statement.</p>
+      <p>Enter a statement balance and cycle dates to estimate monthly payments from posted activity. For a one-time reminder, add a manual bill instead.</p>
+      <a id="trackStatementCycle" href="/bills#cardsTitle">Track billing cycle</a>
       <a id="manualStatementBill" href="/bills#add-bill">Add a bill manually</a>
     </div>
   </div>

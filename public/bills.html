@@ -37,7 +37,7 @@
         </div>
         <div id="calendar"><p class="empty">Loading calendar…</p></div>
         <div id="calendarDay" class="calendar-detail" aria-live="polite"></div>
-        <p class="footnote">Estimated statement dates use the last reported cycle. They are date reminders only; future statement amounts are not predicted or added to payment totals.</p>
+        <p class="footnote">Statement dates are reminders. For cards you track by cycle, Minty projects payment dates and amounts from your dates and posted activity.</p>
       </section>
       <section class="panel" aria-labelledby="upcomingTitle">
         <div class="section-head"><div><h2 id="upcomingTitle">Coming up</h2><p id="horizonDescription" class="sub">Payment dates in the next 30 days, including today.</p></div></div>
@@ -52,7 +52,7 @@
         <p id="upcomingFilterError" class="error filter-help" role="status" hidden>Enter an amount from $0 to $100,000,000, with up to two decimal places.</p>
         <p id="upcomingFilterStatus" class="sub filter-status" aria-live="polite" hidden></p>
         <div id="upcoming"><p class="empty">Loading dates…</p></div>
-        <p class="footnote">Full-payment estimates combine remaining statements and manual bills, including likely payment matches. Reported minimums are separate and may already have been met. Cards without due dates appear in <a href="#attentionTitle">Needs attention</a>. Estimates don't confirm the issuer's allocation or autopay settings.</p>
+        <p class="footnote">Full-payment estimates include remaining statements, cycle estimates and manual bills. Reported minimums are separate and may already have been met. Cards without due dates appear in <a href="#attentionTitle">Needs attention</a>. Confirm amounts and autopay with your issuer.</p>
       </section>
       <section class="panel" aria-labelledby="attentionTitle">
         <div class="section-head"><div><h2 id="attentionTitle">Needs attention</h2><p class="sub">Upcoming dates, uncertain amounts, and connection updates in one place.</p></div></div>
@@ -97,6 +97,19 @@
       <div class="card-name-preview"><span class="sub">Preview</span><output id="cardNamePreview" for="cardNickname cardEnding" aria-live="polite"></output></div>
       <dl class="reported-card"><div><dt>Bank-reported name</dt><dd id="cardReportedName"></dd></div><div><dt>Bank-reported ending</dt><dd id="cardReportedEnding"></dd></div></dl>
       <p id="cardDisplayError" role="alert" class="error"></p><div class="dialog-actions"><button type="button" id="resetCardDisplay" class="quiet">Use defaults</button><button type="submit" id="saveCardDisplay">Save name</button></div>
+    </form>
+  </dialog>
+  <dialog id="cycleDialog" aria-labelledby="cycleTitle">
+    <form id="cycleForm">
+      <div class="section-head"><h2 id="cycleTitle">Track billing cycle</h2><button type="button" id="cancelCycle" class="quiet" aria-label="Close">×</button></div>
+      <p class="sub card-display-intro" id="cycleCard"></p>
+      <label class="field">Statement closing date<input id="cycleClose" type="date" required min="2000-01-01" max="2099-12-31" /></label>
+      <label class="field">Statement balance ($)<input id="cycleBalance" type="number" required min="0" max="100000000" step="0.01" inputmode="decimal" /></label>
+      <label class="field">Payment due date<input id="cycleDue" type="date" required min="2000-01-01" max="2099-12-31" /></label>
+      <label class="field">Next closing date<input id="cycleNext" type="date" required min="2000-01-01" max="2099-12-31" /></label>
+      <p class="sub">Minty repeats these dates monthly and estimates payments from posted activity. Update this starting point with a newer statement to correct an estimate. Avoid adding a separate bill for the same payment.</p>
+      <p id="cycleError" role="alert" class="error"></p>
+      <div class="dialog-actions"><button type="button" id="stopCycle" class="quiet" hidden>Stop tracking</button><button type="submit" id="saveCycle">Save cycle</button></div>
     </form>
   </dialog>
   <dialog id="billDialog" aria-labelledby="billTitle">

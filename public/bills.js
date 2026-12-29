@@ -135,9 +135,42 @@ function paymentBreakdown(summary, currency, statementId, stale = false) {
     ${statementId != null ? `<button class="quiet payment-toggle" data-payments="${esc(statementId)}" aria-expanded="false">View detected payments (${summary.payment_count || 0})</button><div class="payment-detail" hidden><div class="payment-list" aria-live="polite"></div><button class="quiet more-payments" data-more-payments="${esc(statementId)}" hidden>More payments</button></div>` : ''}
   </div>`;
 }
+function cycleMoney(cents) {
+  return cents==null ? 'Estimate unavailable' : esc(money(cents,'USD'));
+}
+function cycleDetails(cycle) {
+  const {anchor,summary,close,due,next_close,next_due,forecast_cents,payments}=cycle;
+  const upcoming=daysUntil(due)>=0;
+  const amount=upcoming ? summary.remaining_cents : forecast_cents;
+  return `<div class="payment-breakdown">
+    <div class="remaining"><span class="label">${upcoming ? 'Estimated remaining' : 'Projected payment'} · ${esc(shortDate(upcoming ? due : next_due))}</span>
+    <strong>${cycleMoney(amount)}</strong></div>
+    <p class="calculation">Based on ${cycleMoney(anchor.balance_cents)} at the ${esc(shortDate(anchor.close))} close and posted activity through ${esc(shortDate(cycle.as_of))}.</p>
+    <p class="footnote">Dates repeat monthly. Amounts can change as transactions post. Verify with your issuer.</p>
+    ${cycle.balance_difference_cents ? `<p class="coverage-note">Posted activity puts the balance ${cycleMoney(Math.abs(cycle.balance_difference_cents))} ${cycle.balance_difference_cents>0?'above':'below'} the synced balance. Check the starting statement and recent postings.</p>` : ''}
+    ${summary.coverage.complete ? '' : `<p class="coverage-note">${esc(summary.coverage.reasons.join(' '))}</p>`}
+  </div>
+  <dl><div><dt>${close===anchor.close ? 'Entered balance' : 'Estimated statement'}</dt><dd>${cycleMoney(summary.statement_balance_cents)}<small>Closed ${esc(shortDate(close))}</small></dd></div>
+    <div><dt>Payment due · ${esc(shortDate(due))}</dt><dd>${cycleMoney(summary.remaining_cents)}<small>Estimated remaining</small></dd></div>
+    <div><dt>Next close</dt><dd>${esc(shortDate(next_close))}</dd></div>
+    <div><dt>Projected payment · ${esc(shortDate(next_due))}</dt><dd>${cycleMoney(forecast_cents)}</dd></div></dl>
+  <details class="cycle-payments"><summary>Detected payments since close (${payments.length}) · ${cycleMoney(summary.detected_payment_cents)}</summary>
+    ${payments.map(p=>`<div class="detected-payment"><span>${esc(shortDate(p.date))} · ${p.evidence==='likely'?'Likely match':'Payment'}</span><strong>${cycleMoney(p.cents)}</strong></div>`).join('')}
+    <p class="footnote">Payment matches are estimates. Refunds and purchases affect the next close.</p>
+  </details>`;
+}
 function eventHtml(event) {
   const card=event.card, bill=event.bill, past=daysUntil(event.date)<0;
   const date = new Date(event.date + "T12:00:00Z"), month = date.toLocaleString(undefined,{month:"short",timeZone:"UTC"});
+  if (card?.cycle) {
+    const cycle=card.cycle, forecast=event.forecast;
+    const description=forecast ? "Projected payment" : event.amount===0 ? "Estimated covered" : "Estimated remaining";
+    return `<div class="event"><time class="event-date" datetime="${esc(event.date)}"><span>${esc(month)} ${date.getUTCFullYear()}</span><strong>${date.getUTCDate()}</strong></time>
+      <div class="event-info"><span class="event-name">${esc(event.name)}</span> <span class="badge">Estimated cycle</span>
+      <p class="sub">${esc(label(card.owner))} · ${forecast ? "Expected close" : "Closed"} ${esc(shortDate(forecast ? cycle.next_close : cycle.close))}</p></div>
+      <div class="event-amount"><strong>${cycleMoney(event.amount)}</strong><span class="sub">${description}</span>
+      <span class="sub">${forecast ? "Posted activity so far" : cycleMoney(cycle.summary.detected_payment_cents)+" in detected payments"}</span></div></div>`;
+  }
   const state=card ? cardState(card,bankFor(card)) : null;
   const badge=card ? state.label
     : past ? "Past date · review" : bill.recurrence === "monthly" ? "Monthly" : "One time";
@@ -151,7 +184,7 @@ function eventHtml(event) {
     ${card?.payment_summary?.likely_count ? `<p class="sub uncertain">${event.amount == null ? 'Likely payments observed · estimate unavailable' : 'Includes likely payment matches'}</p>` : ''}</div>
     <div class="event-amount"><strong>${esc(amount)}</strong><span class="sub">${esc(amountLabel)}</span>${unverified ? '<span class="sub">Remaining unverified</span>' : ''}${unverified && card.payment_summary?.detected_payment_cents>0 ? `<span class="sub">Payments observed ${esc(money(card.payment_summary.detected_payment_cents,event.currency))}</span>` : ''}${card ? `<span class="sub">Reported minimum ${esc(money(card.minimum_payment_cents,event.currency))}${state.stale ? ' · needs update' : ''}</span>` : ''}</div></div>`;
 }
-const calendarType = event => event.kind === 'statement' ? event.estimated ? 'Estimated statement' : 'Reported statement' : event.kind === 'card' ? 'Reported payment date' : 'Bill due';
+const calendarType = event => event.kind === 'statement' ? event.estimated ? 'Estimated statement' : 'Reported statement' : event.kind === 'card' ? event.card.cycle ? 'Estimated payment date' : 'Reported payment date' : 'Bill due';
 function calendarCounts(events) {
   const statements=events.filter(event=>event.kind==='statement').length, payments=events.length-statements;
   return [calendarKinds.statement ? `${statements} statement date${statements===1 ? '' : 's'}` : '',
@@ -183,7 +216,7 @@ function renderCalendar(scope) {
   const cells=[...Array(leading).fill(blank),...calendar.days.map(day=>{
     const date=new Date(day.date+'T12:00:00Z'), statements=day.events.filter(event=>event.kind==='statement').length, payments=day.events.length-statements;
     return `<td><button class="calendar-date${day.date===calendar.start ? ' today' : ''}" data-calendar-date="${day.date}" aria-pressed="${day.date===selectedDay}" aria-controls="calendarDay" aria-label="${esc(shortDate(day.date))}${day.date===calendar.start ? ', today' : ''}, ${esc(calendarCounts(day.events))}"><span class="calendar-number">${date.getUTCDate()}${date.getUTCDate()===1 || day.date===calendar.start ? `<small>${esc(date.toLocaleString(undefined,{month:'short',timeZone:'UTC'}))}</small>` : ''}</span>
-      <span class="calendar-chips" aria-hidden="true">${day.events.slice(0,3).map(event=>`<span class="calendar-chip ${event.kind==='statement' ? 'statement-chip' : 'payment-chip'}" title="${esc(event.name)}"><span>${calendarName(event)}</span><small>${event.kind==='statement' ? event.estimated ? 'Estimated statement' : 'Statement issued' : event.kind==='card' ? event.amount===0 ? 'Estimated covered' : 'Reported payment date' : 'Bill due'}</small></span>`).join('')}${day.events.length>3 ? `<span class="calendar-more">+${day.events.length-3} more</span>` : ''}</span>
+      <span class="calendar-chips" aria-hidden="true">${day.events.slice(0,3).map(event=>`<span class="calendar-chip ${event.kind==='statement' ? 'statement-chip' : 'payment-chip'}" title="${esc(event.name)}"><span>${calendarName(event)}</span><small>${event.kind==='statement' ? event.estimated ? 'Estimated statement' : 'Statement issued' : event.kind==='card' && !event.forecast && event.amount===0 ? 'Estimated covered' : calendarType(event)}</small></span>`).join('')}${day.events.length>3 ? `<span class="calendar-more">+${day.events.length-3} more</span>` : ''}</span>
       <span class="calendar-markers" aria-hidden="true">${statements ? `<span class="statement-key">${statements}</span>` : ''}${payments ? `<span class="payment-key">${payments}</span>` : ''}</span></button></td>`;
   }),...Array(trailing).fill(blank)];
   const rows=[];for(let i=0;i<cells.length;i+=7)rows.push('<tr>'+cells.slice(i,i+7).join('')+'</tr>');
@@ -205,7 +238,7 @@ function updateUpcomingFilters() {
   saveUpcomingFilters();
   if(hasLoaded) {
     const scope=usdScope(data.cards,manual,data.banks);
-    renderUpcoming(paymentOverview(scope.statementCards,scope.bills,scope.banks,horizon));
+    renderUpcoming(paymentOverview(scope.outlookCards,scope.bills,scope.banks,horizon));
   }
 }
 function dueSummaryHtml(total) {
@@ -218,6 +251,7 @@ function dueSummaryHtml(total) {
     <strong>${esc(value)}</strong><p class="total-label${total.excluded ? ' uncertain' : ''}">${esc(label)}</p>
     ${count ? `<p class="sub">${total.card_count} card date${total.card_count===1 ? '' : 's'} · ${total.bill_count} bill${total.bill_count===1 ? '' : 's'}</p>` : ''}
     ${hasAmount && total.card_count ? `<p class="minimum-total">${esc(minimumLabel)}: <b>${esc(money(total.minimum_cents,'USD'))}</b><span class="sub"> · separate reference</span></p>` : ''}
+    ${total.cycle_count ? `<p class="sub">Includes ${total.cycle_count} payment estimate${total.cycle_count===1?'':'s'} from tracked cycles.</p>` : ''}
     ${total.excluded ? `<details class="total-coverage"><summary>${total.excluded} statement amount${total.excluded===1 ? '' : 's'} ${hasAmount ? 'excluded' : 'unverified'}</summary>
       <p>${hasAmount ? `${total.included} of ${count} amounts included. ` : ''}The full-payment total needs more data.</p>
       <ul>${total.reasons.map(item=>`<li>${esc(item.reason)} (${item.count} card${item.count===1 ? '' : 's'})</li>`).join('')}</ul></details>` : ''}
@@ -225,7 +259,7 @@ function dueSummaryHtml(total) {
 }
 function render() {
   const scope=usdScope(data.cards,manual,data.banks);
-  const overview=paymentOverview(scope.statementCards,scope.bills,scope.banks,horizon), attention=attentionItems(scope.cards.filter(card=>card.show_usd_statement || card.id==null),scope.bills,scope.banks);
+  const overview=paymentOverview(scope.outlookCards,scope.bills,scope.banks,horizon), attention=attentionItems(scope.cards.filter(card=>card.show_usd_statement || card.id==null),scope.bills,scope.banks);
   const cards=overview.upcoming.filter(e=>e.kind==='card'), bills=overview.upcoming.filter(e=>e.kind==='bill');
   $("summary").innerHTML=`<div class="stat"><span class="label">Payment dates in the next ${horizon} days</span><span class="value">${overview.upcoming.length}</span><span class="sub">${cards.length} card${cards.length===1 ? '' : 's'} · ${bills.length} other bill${bills.length===1 ? '' : 's'}</span></div>
     <div class="stat"><span class="label">Credit cards</span><span class="value">${scope.cards.length}</span><span class="sub">${scope.statementCards.filter(c=>c.available).length} with statement details</span></div>
@@ -242,12 +276,12 @@ function render() {
     return `<article class="card"><div class="card-head"><div><h3>${esc(cardDisplayName(c))}</h3><p class="sub">${esc(c.institution_name || 'Bank')}${cardEnding(c) ? ' · ••'+esc(cardEnding(c)) : ''} · ${esc(label(c.owner))}</p></div><span class="badge${state.stale || c.is_overdue===1 ? ' warn' : ''}">${esc(state.label)}</span></div>
       ${c.show_usd_balance ? `<dl class="balance-grid"><div><dt>Current balance</dt><dd>${esc(money(c.current_balance_cents,c.currency))}</dd></div>${!c.is_charge_card || c.credit_limit_cents>0 ? `<div><dt>${c.is_charge_card ? 'Reported limit' : 'Credit limit'}</dt><dd>${esc(money(c.credit_limit_cents,c.currency))}</dd></div>` : ''}
       ${!c.is_charge_card ? `<div class="utilization"><dt>Current utilization</dt><dd>${c.current_utilization == null ? 'Unknown' : `${esc(new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(c.current_utilization))}%`}<small>Current balance ÷ reported limit; not credit-bureau utilization.</small></dd></div>` : ''}</dl>` : '<p class="sub">Current balance and limit use another currency and are excluded from this view.</p>'}
-      ${enabled ? `${paymentBreakdown(c.payment_summary,statementUnit,c.statement_id,state.stale)}${paymentMark(c.statement_id,c.statement_issue_date,c.marked_paid_at)}<dl><div><dt>Original statement balance</dt><dd>${esc(money(c.statement_balance_cents,statementUnit))}<small>${c.estimated_issue_date ? "Estimated close " + esc(shortDate(c.estimated_issue_date)) + " (25 days before due)" : "Issued " + esc(shortDate(c.statement_issue_date))}</small></dd></div>
+      ${c.cycle ? cycleDetails(c.cycle) : enabled ? `${paymentBreakdown(c.payment_summary,statementUnit,c.statement_id,state.stale)}${paymentMark(c.statement_id,c.statement_issue_date,c.marked_paid_at)}<dl><div><dt>Original statement balance</dt><dd>${esc(money(c.statement_balance_cents,statementUnit))}<small>${c.estimated_issue_date ? "Estimated close " + esc(shortDate(c.estimated_issue_date)) + " (25 days before due)" : "Issued " + esc(shortDate(c.statement_issue_date))}</small></dd></div>
       <div><dt>Reported minimum</dt><dd>${esc(money(c.minimum_payment_cents,statementUnit))}</dd></div><div><dt>Reported payment due date</dt><dd>${esc(shortDate(c.payment_due_date))}</dd></div>
       <div><dt>Next statement · Estimated</dt><dd>${c.estimated_next_statement_date ? esc(shortDate(c.estimated_next_statement_date)) : 'Unavailable'}<small>Forecast date only; no amount predicted.</small></dd></div>
       <div><dt>Last bank-reported payment</dt><dd>${esc(money(c.last_payment_cents,statementUnit))}<small>${esc(shortDate(c.last_payment_date))} · supporting information only</small></dd></div>
-      <div><dt>Purchase APR</dt><dd>${c.purchase_apr == null ? 'Not reported' : esc(c.purchase_apr)+'%'}</dd></div></dl>` : c.id!=null ? '<div class="enable-details"><p>Statement amounts use another currency and are excluded from this view.</p></div>' : c.statement_access ? '<div class="enable-details"><p>This bank has not reported statement details for this card. Review its statement connection below.</p><a href="#banksTitle">Review connection</a></div>' : `<div class="enable-details"><p>Enable Liabilities to see reported statements, minimums, payment due dates, and payment estimates.</p><a href="/connect?liabilities=${c.item_id}">Enable statement details</a></div>`}
-      <div class="card-footer"><span class="sub">${enabled ? 'Statement checked' : 'Balance checked'} ${esc(stamp(enabled ? c.observed_at : c.balance_updated_at || c.updated_at))}</span><div class="card-actions"><button class="quiet" data-edit-card="${esc(cardKey(c))}" aria-label="Edit name for ${esc(cardDisplayName(c))}">Edit name</button>${enabled ? `<button class="quiet" data-history="${c.id}">History</button>` : ''}</div></div></article>`;
+      <div><dt>Purchase APR</dt><dd>${c.purchase_apr == null ? 'Not reported' : esc(c.purchase_apr)+'%'}</dd></div></dl>` : c.id!=null ? '<div class="enable-details"><p>Statement amounts use another currency and are excluded from this view.</p></div>' : c.statement_access ? '<div class="enable-details"><p>This bank has not reported statement details for this card. Review its statement connection below.</p><a href="#banksTitle">Review connection</a></div>' : `<div class="enable-details"><p>Check for automatic statements or track a billing cycle from posted activity.</p><a href="/connect?liabilities=${c.item_id}">Enable statement details</a></div>`}
+      <div class="card-footer"><span class="sub">${enabled ? 'Statement checked' : 'Balance checked'} ${esc(stamp(enabled ? c.observed_at : c.balance_updated_at || c.updated_at))}</span><div class="card-actions">${c.id==null && c.transaction_account_id && c.show_usd_balance ? `<button class="quiet" data-cycle="${c.transaction_account_id}" aria-label="${c.cycle ? 'Edit billing cycle' : 'Track billing cycle'} for ${esc(cardDisplayName(c))}">${c.cycle ? 'Edit billing cycle' : 'Track billing cycle'}</button>` : ''}<button class="quiet" data-edit-card="${esc(cardKey(c))}" aria-label="Edit name for ${esc(cardDisplayName(c))}">Edit name</button>${enabled ? `<button class="quiet" data-history="${c.id}">History</button>` : ''}</div></div></article>`;
   }).join('') : '<p class="empty">No credit cards to show. <a href="/connect">Connect an account</a> to see its balances.</p>';
   const chosen=$("historyCard").value, historyCards=sortCardsByIssuer(scope.statementCards), issuerGroups=new Map();
   for(const card of historyCards) {
@@ -261,7 +295,7 @@ function render() {
   $("manual").innerHTML=scope.bills.length ? scope.bills.map(b=>`<div class="bill"><div><strong>${esc(b.name)}</strong><p class="sub">${esc(money(b.amount_cents,b.currency))} · ${esc(shortDate(b.due_date))}</p><p class="sub">${esc(label(b.owner))} · ${b.paid_how==='matched' ? 'Possible payment match' : b.archived_at ? 'Archived' : b.paid_at ? 'Marked paid' : b.recurrence==='monthly' ? 'Monthly' : 'One time'}</p></div>
     <div class="bill-actions">${b.invoice ? '<a href="/?bills">Review invoices</a>' : `${!b.paid_at && !b.archived_at ? `<button data-paid="${b.id}">Mark paid</button>` : ''}${b.archived_at ? `<button class="quiet" data-restore="${b.id}">Restore</button>` : `<button class="quiet" data-archive="${b.id}">Archive</button>`}`}</div></div>`).join('') : '<p class="empty">No manual bills yet. Add the bills you want to see alongside your cards.</p>';
   const messages={disabled:'Not enabled. Add statement and payment details to this existing connection.',pending:'Access confirmed. First update is queued, usually within 10 minutes.',ready:'Statement tracking enabled. Details refresh about daily.',consent_required:'Plaid needs you to approve access or sign in again.',unsupported:"This bank or connection doesn't currently provide supported credit-card details.",error:'The last update failed. Saved details remain visible; another attempt is scheduled.'};
-  $("banks").innerHTML=scope.banks.length ? scope.banks.map(b=>`<div class="bank"><div><strong>${esc(b.institution_name || 'Bank')}</strong><p class="sub">${esc(label(b.owner))} · ${esc(messages[b.status] || 'Status unavailable')}</p>
+  $("banks").innerHTML=scope.banks.length ? scope.banks.map(b=>`<div class="bank"><div><strong>${esc(b.institution_name || 'Bank')}</strong><p class="sub">${esc(label(b.owner))} · ${esc(b.status==='disabled' && scope.cards.some(c=>c.item_id===b.id && c.cycle) ? 'Tracking by billing cycle. Automatic statements are off.' : messages[b.status] || 'Status unavailable')}</p>
     ${b.synced_at ? `<p class="sub">Statements checked ${esc(stamp(b.synced_at))}</p>` : ''}${b.health?.last_success ? `<p class="sub">Transactions synced ${esc(stamp(b.health.last_success))}</p>` : ''}
     ${b.transactions_verified_at ? `<p class="sub">History checked against Plaid ${esc(stamp(b.transactions_verified_at))}</p>` : ''}
     ${b.health?.message ? `<p class="coverage-note">${esc(b.health.message)}</p>` : ''}${b.health?.fix ? `<p class="sub">${esc(b.health.fix)}</p>` : ''}
@@ -285,7 +319,8 @@ async function load() {
   const version=++loadRequest; clearTimeout(poll); $("reload").disabled=true;
   try {
     const query=$("owner").value ? '?owner='+encodeURIComponent($("owner").value) : '';
-    const [nextData,nextManual,invoices]=await Promise.all([api('/liabilities'+query),api('/manual-bills'+query),api('/household-bills')]);
+    const now=new Date(), today=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())).toISOString().slice(0,10);
+    const [nextData,nextManual,invoices]=await Promise.all([api('/liabilities'+query+(query ? '&' : '?')+'today='+today),api('/manual-bills'+query),api('/household-bills')]);
     if (version!==loadRequest) return;
     const owner=$("owner").value;
     const imported=invoices.bills.filter(b=>!owner || b.owner===owner).map(b=>({
@@ -293,6 +328,14 @@ async function load() {
     }));
     data=nextData; manual=[...nextManual,...imported]; hasLoaded=true; render(); $("notice").textContent='';
     openLinkedBill();
+    const cycleLink=/^#track-cycle=(\d+)$/.exec(location.hash);
+    if (cycleLink) {
+      window.history.replaceState(window.history.state,'',location.pathname+location.search);
+      const candidates=data.cards.filter(c=>c.item_id===Number(cycleLink[1]) && c.id==null && c.currency==='USD');
+      $("cardsTitle").scrollIntoView({block:'start'});
+      if (candidates.length===1) editCycle(candidates[0]);
+      else if (candidates.length) document.querySelector(`[data-cycle="${candidates[0].transaction_account_id}"]`)?.focus();
+    }
     if (data.banks.some(b=>b.status==='pending' || b.health?.state==='downloading')) poll=setTimeout(()=>{if (!document.hidden) load();},30000);
   } catch(e) {
     if (version===loadRequest) {
@@ -372,7 +415,46 @@ function editCard(card) {
   previewCardName();
   $("cardDisplayDialog").showModal();
 }
+let cycleCard=null;
+function editCycle(card) {
+  if (!card) return;
+  cycleCard=card;
+  const anchor=card.cycle?.anchor;
+  $("cycleCard").textContent=cardDisplayName(card);
+  $("cycleClose").value=anchor?.close || "";
+  $("cycleDue").value=anchor?.due || "";
+  $("cycleNext").value=anchor?.next_close || "";
+  $("cycleBalance").value=anchor ? (anchor.balance_cents/100).toFixed(2) : "";
+  $("stopCycle").hidden=!anchor;
+  $("cycleError").textContent="";
+  $("cycleDialog").showModal();
+}
+async function saveCycle(cycle) {
+  const id=cycleCard?.transaction_account_id;
+  if (!id || $("saveCycle").disabled) return;
+  const controls=[...$("cycleForm").querySelectorAll("button,input")];
+  controls.forEach(c=>c.disabled=true);
+  try {
+    await api("/liabilities/cycle",{transaction_account_id:id,cycle});
+    $("cycleDialog").close();
+    await load();
+    document.querySelector(`[data-cycle="${id}"]`)?.focus({preventScroll:true});
+  } catch(e) { $("cycleError").textContent=e.message; }
+  finally { controls.forEach(c=>c.disabled=false); }
+}
+$("cancelCycle").addEventListener("click",()=>$("cycleDialog").close());
+$("cycleDialog").addEventListener("cancel",e=>{if($("saveCycle").disabled)e.preventDefault();});
+$("stopCycle").addEventListener("click",()=>{
+  if (confirm("Remove these cycle dates and estimates? Transactions will stay in Minty.")) saveCycle(null);
+});
+$("cycleForm").addEventListener("submit",e=>{
+  e.preventDefault();
+  saveCycle({close:$("cycleClose").value,due:$("cycleDue").value,next_close:$("cycleNext").value,
+    balance_cents:Math.round($("cycleBalance").valueAsNumber*100)});
+});
 $("cards").addEventListener('click',e=>{
+  const cycle=e.target.closest("[data-cycle]");
+  if(cycle) { editCycle(data.cards.find(c=>c.transaction_account_id===Number(cycle.dataset.cycle))); return; }
   const edit=e.target.closest('[data-edit-card]');
   if (edit) { const card=data.cards.find(c=>cardKey(c)===edit.dataset.editCard); if(card)editCard(card); return; }
   const button=e.target.closest('[data-history]');if(!button)return;$("historyCard").value=button.dataset.history;history();$("historyTitle").scrollIntoView({block:'start'});$("historyCard").focus({preventScroll:true});

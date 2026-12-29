@@ -586,6 +586,7 @@ describe("Bills (docs/bills.md)", () => {
     expect(html).toContain('fetch("/link/liabilities/availability"');
     expect(html).toContain('href="/bills#add-bill"');
     expect(html).toContain('"/bills#add-bill=" + statementItem');
+    expect(html).toContain('"/bills#track-cycle=" + statementItem');
     expect(html).toContain('fetch("/link/token/liabilities"');
     expect(html).toContain('fetch("/link/liabilities/complete"');
   });

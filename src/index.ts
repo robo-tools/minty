@@ -9,6 +9,7 @@ import * as syncReq from "./routes/syncrequest";
 import * as link from "./routes/link";
 import * as setup from "./routes/status";
 import * as liabilities from "./routes/liabilities";
+import { saveCycle } from "./card-cycle";
 import * as ownBills from "./routes/household-bills";
 import * as bills from "./routes/bills";
 import * as cardDisplay from "./routes/card-display";
@@ -56,6 +57,7 @@ const ROUTES: Array<[method: string, path: RegExp, handler: Handler]> = [
   ["POST", /^\/manual-bills\/(\d+)\/archive$/, ({ env, params }) => bills.archive(env, Number(params[0]))],
   ["POST", /^\/manual-bills\/(\d+)\/restore$/, ({ env, params }) => bills.restore(env, Number(params[0]))],
   ["GET", /^\/liabilities$/, ({ env, config, url }) => liabilities.overview(env, config, url)],
+  ["POST", /^\/liabilities\/cycle$/, ({ env, config, request }) => saveCycle(env, config, request)],
   ["POST", /^\/liabilities\/paid$/, ({ env, request }) => bills.markStatementPaid(env, request)],
   ["GET", /^\/liabilities\/history$/, ({ env, config, url }) => liabilities.history(env, config, url)],
   ["GET", /^\/liabilities\/payments$/, ({ env, config, url }) => liabilities.payments(env, config, url)],

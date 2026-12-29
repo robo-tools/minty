@@ -6,6 +6,7 @@ import { plaidPost } from "../plaid";
 import type { ItemRow } from "../sync";
 import { billBanks, CARDS_SQL, STATEMENTS_SQL, expandCard, overviewInputs, paymentWindow, paymentCoverage, boundedCoverage, type BillCard, type Statement } from "../bills-overview";
 import { detectedPayments, summarizePayments } from "../statement-payments";
+import { cycleEstimates } from "../card-cycle";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const ownerFilter = (config: Config, url: URL) => {
@@ -26,13 +27,21 @@ const validDate = (url: URL, key: string) => {
 
 export async function overview(env: Env, config: Config, url: URL): Promise<Response> {
   const owner = ownerFilter(config, url);
+  const utc = new Date().toISOString().slice(0,10);
+  const today = validDate(url,"today") || utc;
+  if (Math.abs(Date.parse(today)-Date.parse(utc)) > 86400000) throw unprocessable("Check the calendar date on this device.");
   const [banks, { results: cards }, inputs] = await Promise.all([
     billBanks(env, config, owner),
-    env.DB.prepare(`${CARDS_SQL} AND (?1 IS NULL OR i.owner=?1) ORDER BY c.payment_due_date IS NULL,c.payment_due_date,i.id,a.id`).bind(owner).all<BillCard>(),
+    env.DB.prepare(`${CARDS_SQL} AND (?1 IS NULL OR i.owner=?1) ORDER BY c.payment_due_date IS NULL,c.payment_due_date,i.id,a.id`).bind(owner).all<BillCard & { cycle_config: string | null }>(),
     overviewInputs(env, owner),
   ]);
-  const expanded = await Promise.all(cards.map(card => expandCard(env, card, banks.find(b => b.id === card.item_id),
-    inputs.get(card.id!) ?? { window: { transactions: [], truncated: false }, dates: [] })));
+  const cycles = await cycleEstimates(env,cards,banks,today);
+  const expanded = await Promise.all(cards.map(async ({cycle_config, ...card}) => {
+    const details = await expandCard(env, card, banks.find(b => b.id === card.item_id),
+      inputs.get(card.id!) ?? { window: { transactions: [], truncated: false }, dates: [] });
+    const cycle = card.transaction_account_id && cycles.get(card.transaction_account_id);
+    return cycle ? {...details, cycle} : details;
+  }));
   return json({ banks, cards: expanded });
 }
 

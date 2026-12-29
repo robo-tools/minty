@@ -76,7 +76,8 @@ are display preferences; bank-reported names and account masks remain unchanged.
 
 Under **Statement connections**, choose **Enable statement details** for an existing bank.
 Minty checks Plaid's product list for that connection. If the institution doesn't offer
-Liabilities, choose **Add a bill manually**. Minty fills in the bank name and person.
+Liabilities, choose **Track billing cycle** on the card as described below. For a single
+reminder, **Add a bill manually** fills in the bank name and person.
 Enter the amount and due date from your statement, then select **Save bill**. You can
 also open the form from **Other bills → Add bill**.
 If Plaid can't confirm coverage, you can still try opening Link.
@@ -91,6 +92,28 @@ one runs per tick. Successful banks refresh about daily; temporary failures retr
 hour. Consent and unsupported-product errors wait for the user to review access. This job
 is independent of transaction sync, so a statement failure cannot pause transactions.
 Liabilities is included in Plaid's free trial; paid Plaid plans may charge for this product.
+
+## Track a card without statement coverage
+
+In **Your cards**, choose **Track billing cycle** on a linked USD credit card.
+Enter a closed statement's date and full balance, its payment due date and the next
+closing date. Include any fees already billed in the starting balance. **Edit billing
+cycle** lets you replace that starting point or stop tracking. The data is private to
+the household. No Plaid consent, payment instruction or manual bill is created.
+
+The closing and due days repeat monthly, using the last available date in short months.
+Each estimated closing balance is the starting balance plus net posted card activity
+after the entered close through the new close. Posted card payments after that close
+reduce the estimated remaining payment. Refunds and other credits reduce the running
+balance. The projection for the next payment uses posted activity so far, with any
+remaining payment still scheduled for today or later reserved for its own due date.
+After that date, an unpaid balance rolls into the projection. Check earlier dates
+separately. Confirm all dates and amounts with the issuer.
+
+The calendar and totals include eligible estimates. Missing coverage, a payment
+reversal under review or mixed currencies can leave dates visible without an amount.
+The statement timeline remains reserved for bank data. If the bank starts reporting
+statements, those take precedence. Avoid creating a manual bill for the same payment.
 
 ## Balances, statements, and payment estimates
 
@@ -197,8 +220,8 @@ allocation. Remaining amounts retain their **Estimated** labels.
 
 **Next statement · Estimated** advances the last reported issue date by one calendar month,
 clamping short months. Two most recent month-end statements establish a month-end pattern.
-A newly reported statement replaces the prior prediction. Forecasts have no predicted
-amount and never contribute to payment totals; they are not bank-confirmed future dates.
+A newly reported statement replaces the prior prediction. These date reminders have no
+amount. Cards using **Track billing cycle** have separate payment projections.
 
 **Needs attention** brings together bank-reported overdue status, payment dates within seven
 days, existing connection/freshness warnings, missing due dates, incomplete history, likely
@@ -258,6 +281,9 @@ Never force-sync the fork and discard its custom features.
 - `GET /liabilities/payments?statement_id=&before=&owner=` returns up to 50 detected payments
   for a statement with evidence, descriptions, amounts, and dates. `next_before` is an opaque
   `date:id` cursor for the next page. Corrections/removals can change results between reads.
+- `POST /liabilities/cycle {transaction_account_id, cycle}` stores a verified input shape
+  (close, due, next_close and balance_cents) in household app_state, or clears it with
+  a null cycle. The overview calculates estimates from local transactions on each read.
 - `POST /link/liabilities/availability {item_id}` checks `/item/get` and, if needed,
   `/institutions/get_by_id`. It returns the bank name and a coverage flag (null if unknown).
   Checking coverage never creates a Link session or grants access.

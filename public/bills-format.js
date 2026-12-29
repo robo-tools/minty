@@ -15,6 +15,7 @@ export function daysUntil(value, now = new Date()) {
   return Math.round((Date.parse(value + "T00:00:00Z") - today) / 86400000);
 }
 export function cardState(card, bank, now = new Date()) {
+  if (card.cycle) return {label:"Estimated cycle",stale:!card.cycle.summary.coverage.complete};
   if (card.id == null && (card.transaction_account_id != null || card.account_id != null)) return { label:card.statement_access ? "Statement details unavailable" : "Statement details not enabled", stale:true };
   if (!card.available) return { label:"No longer reported", stale:true };
   const stale=card.statement_stale ?? (!bank || bank.status !== "ready" || !card.observed_at || now - new Date(card.observed_at) > BALANCE_FRESH_MS);
@@ -37,7 +38,13 @@ export const hasEstimate = (card, bank, now = new Date()) => !!statementCurrency
 export function paymentOverview(cards, bills, banks, horizon = 30, now = new Date()) {
   const bankFor = card => banks.find(bank => bank.id === card.item_id);
   const events = [
-    ...cards.filter(card => card.payment_due_date && !card.marked_paid_at).map(card => ({ kind:"card", date:card.payment_due_date, name:cardDisplayName(card), card,
+    ...cards.filter(card=>card.cycle).flatMap(card=>{
+      const cycle=card.cycle;
+      const event=(date,amount,forecast)=>({kind:"card",date,name:cardDisplayName(card),card,
+        amount:cycle.summary.coverage.complete ? amount : null,currency:"USD",minimum:null,forecast});
+      return [event(cycle.due,cycle.summary.remaining_cents,false),event(cycle.next_due,cycle.forecast_cents,true)];
+    }),
+    ...cards.filter(card => !card.cycle && card.payment_due_date && !card.marked_paid_at).map(card => ({ kind:"card", date:card.payment_due_date, name:cardDisplayName(card), card,
       amount:hasEstimate(card, bankFor(card), now) ? card.payment_summary.remaining_cents : null, currency:statementCurrency(card),
       minimum:cardState(card, bankFor(card), now).stale ? null : card.minimum_payment_cents })),
     ...bills.filter(bill => !bill.paid_at && !bill.archived_at).map(bill => ({kind:"bill", date:bill.due_date, name:bill.name, bill,
@@ -61,12 +68,12 @@ export function paymentOverview(cards, bills, banks, horizon = 30, now = new Dat
 export function paymentDueSummaries(cards, bills, banks, now = new Date()) {
   const scope=usdScope(cards,bills,banks);
   return [7,30].map(days => {
-    const overview=paymentOverview(scope.statementCards,scope.bills,scope.banks,days,now);
+    const overview=paymentOverview(scope.outlookCards,scope.bills,scope.banks,days,now);
     const total=overview.totals.find(total=>total.currency==='USD');
     const cardEvents=overview.upcoming.filter(event=>event.kind==='card'), reasons=new Map();
     for(const event of cardEvents.filter(event=>event.amount==null)) {
-      const card=event.card, coverageReasons=new Set(card.payment_summary?.coverage?.reasons || []);
-      if(cardState(card,scope.banks.find(bank=>bank.id===card.item_id),now).stale) coverageReasons.add('Statement details need an update.');
+      const card=event.card, coverageReasons=new Set((card.cycle?.summary ?? card.payment_summary)?.coverage?.reasons || []);
+      if(!card.cycle && cardState(card,scope.banks.find(bank=>bank.id===card.item_id),now).stale) coverageReasons.add('Statement details need an update.');
       if(!coverageReasons.size) coverageReasons.add('Complete statement and payment details are not available.');
       for(const reason of coverageReasons) reasons.set(reason,(reasons.get(reason)||0)+1);
     }
@@ -74,6 +81,7 @@ export function paymentDueSummaries(cards, bills, banks, now = new Date()) {
       minimum_cents:total?.minimum_count ? total.minimum_cents : null,
       included:total?.included || 0,excluded:overview.excluded,minimum_count:total?.minimum_count || 0,
       card_count:cardEvents.length,bill_count:overview.upcoming.length-cardEvents.length,
+      cycle_count:cardEvents.filter(event=>event.card.cycle && event.amount!=null).length,
       reasons:[...reasons].map(([reason,count])=>({reason,count}))};
   });
 }
@@ -85,6 +93,7 @@ export function filterUpcoming(events, banks = [], options = {}, now = new Date(
   const visible=events.filter(event => {
     if (event.kind === "card") {
       const card=event.card, bank=banks.find(bank => bank.id === card?.item_id);
+      if (card?.cycle && event.amount == null) return true;
       const balanceAt=Date.parse(card?.balance_updated_at), age=now - balanceAt;
       if (card?.currency !== "USD" || !Number.isFinite(card?.current_balance_cents)
         || !["ok","expiring"].includes(bank?.health?.state) || !Number.isFinite(balanceAt) || age < 0 || age > BALANCE_FRESH_MS) return true;
@@ -107,6 +116,7 @@ export function usdScope(cards, bills, banks) {
   }));
   const bankIds=new Set(scopedCards.map(card => card.item_id));
   return { cards:scopedCards, statementCards:scopedCards.filter(card => card.show_usd_statement),
+    outlookCards:scopedCards.filter(card => card.show_usd_statement || card.cycle),
     bills:bills.filter(bill => bill.currency === "USD"), banks:banks.filter(bank => bankIds.has(bank.id)) };
 }
 
@@ -119,8 +129,12 @@ export function upcomingCalendar(cards, bills, banks, horizon = 30, now = new Da
   const scoped=usdScope(cards,bills,banks), startTime=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate());
   const days=Array.from({length:horizon+1},(_,offset) => ({date:new Date(startTime+offset*86400000).toISOString().slice(0,10),events:[]}));
   const byDate=new Map(days.map(day => [day.date,day]));
-  for (const event of paymentOverview(scoped.statementCards,scoped.bills,scoped.banks,horizon,now).upcoming)
-    byDate.get(event.date)?.events.push({...event,estimated:false});
+  for (const event of paymentOverview(scoped.outlookCards,scoped.bills,scoped.banks,horizon,now).upcoming)
+    byDate.get(event.date)?.events.push({...event,estimated:!!event.card?.cycle});
+  for (const card of scoped.cards.filter(c=>c.cycle)) {
+    for (const date of [card.cycle.close,card.cycle.next_close,card.cycle.following_close])
+      byDate.get(date)?.events.push({kind:"statement",date,name:cardDisplayName(card),card,estimated:true,amount:null,currency:null,minimum:null});
+  }
   for (const card of scoped.statementCards) {
     const reported=[...new Set([card.statement_issue_date,card.next_issue_date].filter(dateOnly))].sort();
     for (const date of reported) byDate.get(date)?.events.push({kind:"statement",date,name:cardDisplayName(card),card,estimated:false,amount:null,currency:null,minimum:null});
@@ -142,6 +156,18 @@ export function attentionItems(cards, bills, banks, now = new Date()) {
   for (const bank of banks) if (bank.health?.state && bank.health.state !== "ok")
     items.push({ name:bank.institution_name || "Bank", detail:bank.health.message || "Review this connection.", target:"banksTitle" });
   for (const card of cards) {
+    if (card.cycle) {
+      const {summary,due,next_due,forecast_cents}=card.cycle;
+      const reasons=[...summary.coverage.reasons];
+      for (const [date,amount] of [[due,summary.remaining_cents],[next_due,forecast_cents]]) {
+        const left=daysUntil(date,now);
+        if (left>=0 && left<=7 && amount!==0) reasons.push("Estimated payment date "+shortDate(date));
+      }
+      if (daysUntil(due,now)<0 && summary.remaining_cents>0) reasons.push("Past payment date. Check the remaining estimate with the issuer.");
+      if (summary.likely_count) reasons.push("Review likely payment matches.");
+      if (reasons.length) items.push({name:cardDisplayName(card),detail:reasons.join(" · "),target:"cardsTitle"});
+      continue;
+    }
     const bank=banks.find(b=>b.id===card.item_id), summary=card.payment_summary, reasons=[];
     const state=cardState(card,bank,now), days=daysUntil(card.payment_due_date,now);
     if (card.is_overdue === 1) reasons.push("Bank reports overdue");

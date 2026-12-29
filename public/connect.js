@@ -353,6 +353,7 @@ async function loadStatementConsent() {
     bank.textContent = institution_name || "Your bank";
     if (supported === false) {
       document.querySelector("h1").textContent = "Statement details unavailable";
+      document.getElementById("trackStatementCycle").href = "/bills#track-cycle=" + statementItem;
       document.getElementById("manualStatementBill").href = "/bills#add-bill=" + statementItem;
       document.getElementById("statementUnavailable").hidden = false;
       return;

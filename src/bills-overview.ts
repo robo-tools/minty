@@ -80,7 +80,7 @@ export async function billBanks(env: Env, config: Config, owner: string | null):
 // statement history. A FULL JOIN also preserves old statements when an account disappears.
 export const CARDS_SQL = `SELECT c.id, coalesce(c.item_id,a.item_id) AS item_id, i.owner, i.institution_name,
   a.id AS transaction_account_id, coalesce(${ACCOUNT_NAME("a")},c.name,'Credit account') AS name, coalesce(a.mask,c.mask) AS mask,
-  p.nickname, p.display_mask,
+  p.nickname, p.display_mask, cycle.value AS cycle_config,
   CASE WHEN a.id IS NOT NULL AND (c.observed_at IS NULL OR a.updated_at > c.observed_at)
     THEN a.currency ELSE c.currency END AS currency,
   CASE WHEN a.id IS NOT NULL AND (c.observed_at IS NULL OR a.updated_at > c.observed_at)
@@ -99,6 +99,8 @@ export const CARDS_SQL = `SELECT c.id, coalesce(c.item_id,a.item_id) AS item_id,
   JOIN items i ON i.id=coalesce(c.item_id,a.item_id)
   LEFT JOIN card_statements latest ON latest.account_id=c.id AND latest.issue_date=c.statement_issue_date
   LEFT JOIN card_display_preferences p ON p.item_id=i.id AND p.plaid_account_id=coalesce(c.plaid_account_id,a.plaid_account_id)
+  LEFT JOIN app_state cycle ON c.id IS NULL AND a.currency='USD'
+    AND cycle.key='card_cycle:' || a.item_id || ':' || a.plaid_account_id
   WHERE ${PLAID_ITEM("i")} AND (c.id IS NOT NULL OR a.type='credit')`;
 
 export const STATEMENTS_SQL = `SELECT h.*,
@@ -141,7 +143,7 @@ function historyVerificationReason(bank: BillBank): string | null {
   }
 }
 
-export function paymentCoverage(card: BillCard, bank: BillBank | undefined, issueDate: string | null): PaymentCoverage {
+export function transactionCoverage(card: BillCard, bank: BillBank | undefined, issueDate: string | null): PaymentCoverage {
   const reasons: string[] = [];
   if (card.transaction_account_id === null) reasons.push("This card has no transaction feed.");
   if (!bank?.synced_once || bank.transactions_update_status !== "HISTORICAL_UPDATE_COMPLETE") reasons.push("Plaid has not confirmed that transaction history is ready.");
@@ -157,8 +159,13 @@ export function paymentCoverage(card: BillCard, bank: BillBank | undefined, issu
     && !verificationReason
     && bank.transactions_verified_start_date <= issueDate && bank.transactions_verified_end_date >= bank.transactions_history_start_date;
   if (!historical && !verified) reasons.push(verificationReason || "Available transaction history does not cover this statement's full payment window.");
-  if (statementStale(card, bank)) reasons.push("Statement details need an update.");
   return { complete: reasons.length === 0, reasons, ...(!historical && verified ? {source:"plaid_available_history" as const} : {}) };
+}
+
+export function paymentCoverage(card: BillCard, bank: BillBank | undefined, issueDate: string | null): PaymentCoverage {
+  const coverage = transactionCoverage(card, bank, issueDate);
+  if (!statementStale(card, bank)) return coverage;
+  return { ...coverage, complete: false, reasons: [...coverage.reasons, "Statement details need an update."] };
 }
 
 /** Indexed account/date range, bounded even for an unusually long gap between statements.

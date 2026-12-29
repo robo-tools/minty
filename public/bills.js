@@ -5,7 +5,10 @@ let users = [], data = { banks:[], cards:[] }, manual = [], horizon = 30, nextHi
 let calendar = null, selectedDay = null, editingCard = null;
 const historyVerification=new Map();
 let verifyingHistory=null;
-const calendarKinds = { statement:true, payment:true };
+const calendarKinds = Object.fromEntries(Array.from(
+  $("calendarFilters").querySelectorAll("[data-calendar-kind]"),
+  button => [button.dataset.calendarKind, button.getAttribute("aria-pressed") === "true"]
+));
 const UPCOMING_FILTER_KEY='minty-bills-upcoming-filters-v1';
 const upcomingFilters=readUpcomingFilters();
 function readUpcomingFilters() {

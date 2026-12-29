@@ -39,11 +39,10 @@ An unknown minimum stays unknown, while a reported zero remains zero. Only a per
 no reported dates says so. Expand the excluded/unverified statement count for the actual
 coverage reasons. Cards with incomplete calculations stay visible with their original
 reported statement amount; missing due dates stay in **Needs attention**.
-The calendar places reported or estimated statement dates alongside payment dates; select
-a day for details. Toggle **Statements** and **Payments & bills** independently to show
-either kind, both, or neither. These controls filter only the calendar and its selected-day
-details; payment totals and the rest of the overview stay unchanged. Both kinds are shown
-by default.
+The calendar opens with **Payments & bills** on and **Statements** off. Turn on
+**Statements** to see reported and estimated statement dates. Select a day for details.
+The two controls work independently and affect only the calendar and the selected
+day's details. Payment totals and the rest of the overview stay unchanged.
 
 In **Coming up**, optionally hide cards with zero or negative current balances, or enable
 **Hide amounts below** and enter a cutoff (starts at $100). The cutoff uses each card's

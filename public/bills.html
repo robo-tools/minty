@@ -30,7 +30,11 @@
       <section id="summary" class="summary" aria-label="Overview"><p>Loading your overview…</p></section>
       <section class="panel calendar-panel" aria-labelledby="calendarTitle">
         <div class="section-head"><div><p class="eyebrow">Plan ahead</p><h2 id="calendarTitle">Statements & due dates</h2><p id="calendarRange" class="sub"></p></div></div>
-        <div id="calendarFilters" class="calendar-legend" role="group" aria-label="Calendar event types"><button type="button" class="calendar-filter" data-calendar-kind="statement" aria-pressed="true" aria-controls="calendar calendarDay"><i class="calendar-key statement-key" aria-hidden="true"></i> Statements<span class="calendar-filter-check" aria-hidden="true">✓</span></button><button type="button" class="calendar-filter" data-calendar-kind="payment" aria-pressed="true" aria-controls="calendar calendarDay"><i class="calendar-key payment-key" aria-hidden="true"></i> Payments & bills<span class="calendar-filter-check" aria-hidden="true">✓</span></button><span class="sub">Select a day for details</span></div>
+        <div id="calendarFilters" class="calendar-legend" role="group" aria-label="Calendar event types">
+          <button type="button" class="calendar-filter" data-calendar-kind="statement" aria-pressed="false" aria-controls="calendar calendarDay"><i class="calendar-key statement-key" aria-hidden="true"></i> Statements<span class="calendar-filter-check" aria-hidden="true">✓</span></button>
+          <button type="button" class="calendar-filter" data-calendar-kind="payment" aria-pressed="true" aria-controls="calendar calendarDay"><i class="calendar-key payment-key" aria-hidden="true"></i> Payments & bills<span class="calendar-filter-check" aria-hidden="true">✓</span></button>
+          <span class="sub">Select a day for details</span>
+        </div>
         <div id="calendar"><p class="empty">Loading calendar…</p></div>
         <div id="calendarDay" class="calendar-detail" aria-live="polite"></div>
         <p class="footnote">Estimated statement dates use the last reported cycle. They are date reminders only; future statement amounts are not predicted or added to payment totals.</p>

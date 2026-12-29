@@ -540,6 +540,12 @@ describe("security headers (docs/security-plan.md, step 4)", () => {
 });
 
 describe("Bills (docs/bills.md)", () => {
+  it("opens the Bills calendar with only payments and bills selected", async () => {
+    const { html } = await page("/bills");
+    expect(html).toContain('data-calendar-kind="statement" aria-pressed="false"');
+    expect(html).toContain('data-calendar-kind="payment" aria-pressed="true"');
+  });
+
   it("opens from the ⋯ menu on the dashboard, with a separate household invoices calendar", async () => {
     const { html } = await page("/");
     expect(html).toContain('<button type="button" class="pill" id="moreBtn" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu"');

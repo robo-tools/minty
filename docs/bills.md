@@ -110,6 +110,15 @@ remaining payment still scheduled for today or later reserved for its own due da
 After that date, an unpaid balance rolls into the projection. Check earlier dates
 separately. Confirm all dates and amounts with the issuer.
 
+If a fee already in that balance posted after closing, enter its amount under
+**Fee already included**. Minty requires exactly one matching fee in the next seven
+days and counts it once. A missing or ambiguous match pauses estimates.
+
+Pending payments stay separate from posted payments. When they explain the exact
+difference between the running balance and the synced balance, the open-cycle
+projection reflects them and is labeled accordingly. Other credits are shown
+separately because the issuer decides how to apply them.
+
 The calendar and totals include eligible estimates. Missing coverage, a payment
 reversal under review or mixed currencies can leave dates visible without an amount.
 The statement timeline remains reserved for bank data. If the bank starts reporting

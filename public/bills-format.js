@@ -82,6 +82,7 @@ export function paymentDueSummaries(cards, bills, banks, now = new Date()) {
       included:total?.included || 0,excluded:overview.excluded,minimum_count:total?.minimum_count || 0,
       card_count:cardEvents.length,bill_count:overview.upcoming.length-cardEvents.length,
       cycle_count:cardEvents.filter(event=>event.card.cycle && event.amount!=null).length,
+      includes_pending:cardEvents.some(event=>event.forecast && event.card.cycle?.reflects_pending && event.amount!=null),
       reasons:[...reasons].map(([reason,count])=>({reason,count}))};
   });
 }
@@ -163,7 +164,8 @@ export function attentionItems(cards, bills, banks, now = new Date()) {
         const left=daysUntil(date,now);
         if (left>=0 && left<=7 && amount!==0) reasons.push("Estimated payment date "+shortDate(date));
       }
-      if (daysUntil(due,now)<0 && summary.remaining_cents>0) reasons.push("Past payment date. Check the remaining estimate with the issuer.");
+      if (card.cycle.pending?.length) reasons.push("Payment pending. Check with the issuer before paying again.");
+      else if (daysUntil(due,now)<0 && summary.remaining_cents>0) reasons.push("Past payment date. Check the remaining estimate with the issuer.");
       if (summary.likely_count) reasons.push("Review likely payment matches.");
       if (reasons.length) items.push({name:cardDisplayName(card),detail:reasons.join(" · "),target:"cardsTitle"});
       continue;

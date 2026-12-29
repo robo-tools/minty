@@ -63,7 +63,8 @@ describe("card cycle settings",()=>{
     expect((await save()).status).toBe(404);
   });
   it.each([{close:"2025-11-31"},{close:"2099-11-30"},{due:anchor.close},{due:anchor.next_close},
-    {next_close:"2026-02-05"},{balance_cents:-1},{balance_cents:0.1},{balance_cents:"200"}])("validates the schedule and cents %o",async change=>{
+    {next_close:"2026-02-05"},{balance_cents:-1},{balance_cents:0.1},{balance_cents:"200"},
+    {included_fee_cents:50000},{included_fee_cents:-100}])("validates the schedule and cents %o",async change=>{
     expect((await save({...anchor,...change})).status).toBe(422);
   });
   it("keeps the monthly day across leap February and year boundaries",()=>{
@@ -80,7 +81,7 @@ describe("posted balance and payment estimates",()=>{
     await txn("2025-12-08",18000,"Purchase");
     await txn("2025-12-09",-2500,"Refund");
     await txn("2025-12-10",-49605,"Online payment");
-    await txn("2025-12-11",-3000,"Online payment",1);
+    await txn("2025-12-11",3000,"Pending purchase",1);
     await txn("2025-12-12",49605,"Outbound payment",0,"USD",11);
     await txn(anchor.next_close,300,"Purchase on closing day");
     await txn("2026-01-06",-1200,"Payment received");
@@ -105,6 +106,34 @@ describe("posted balance and payment estimates",()=>{
     expect(cycle.forecast_cents).toBe(0);
     await E.DB.prepare("UPDATE transactions SET amount_cents=17000 WHERE name='Purchase'").run();
     expect((await read("2026-01-07")).cycle.summary.remaining_cents).toBe(13600);
+  });
+  it("counts a fee posted after closing once and separates pending payments from posted ones",async()=>{
+    await save({...anchor,included_fee_cents:2500});
+    await txn("2025-12-06",2500,"Annual fee");
+    await txn("2025-12-22",-8000,"Online payment",1);
+    await E.DB.prepare("UPDATE accounts SET balance_current_cents=7500 WHERE id=10").run();
+    const {cycle,cards,banks}=await read("2025-12-29");
+    expect(cycle).toMatchObject({other_credit_cents:2500,forecast_cents:7500,reflects_pending:true,balance_difference_cents:0,
+      summary:{detected_payment_cents:49605,statement_balance_cents:49605,remaining_cents:0}});
+    expect(paymentDueSummaries(cards,[],banks,new Date(2025,11,29,12))[1]).toMatchObject({amount_cents:7500,includes_pending:true});
+    await E.DB.prepare("UPDATE transactions SET pending=0 WHERE amount_cents=-8000").run();
+    expect((await read("2025-12-29")).cycle).toMatchObject({forecast_cents:7500,reflects_pending:false,summary:{detected_payment_cents:57605}});
+    expect((await read("2026-01-06")).cycle.summary.statement_balance_cents).toBe(7800);
+  });
+  it("avoids subtracting a pending amount twice before the due date",async()=>{
+    await E.DB.prepare("UPDATE transactions SET pending=1,name='Payment',category='LOAN_PAYMENTS' WHERE amount_cents=-49605").run();
+    await E.DB.prepare("UPDATE accounts SET balance_current_cents=15500 WHERE id=10").run();
+    expect((await read("2025-12-21")).cycle).toMatchObject({forecast_cents:15500,reflects_pending:true,
+      summary:{detected_payment_cents:0,remaining_cents:49605}});
+  });
+  it("withholds totals for ambiguous or missing fee matches",async()=>{
+    await save({...anchor,included_fee_cents:2500});
+    await txn("2025-12-14",2500,"Unrelated fee");
+    await txn("2025-12-07",2500,"Coffee shop");
+    expect((await read("2025-12-29")).cycle.forecast_cents).toBeNull();
+    await txn("2025-12-06",2500,"Annual fee");
+    await txn("2025-12-08",2500,"Another fee");
+    expect((await read("2025-12-29")).cycle.forecast_cents).toBeNull();
   });
   it("does not include an outstanding amount twice when two dates fall in a month",async()=>{
     await E.DB.prepare("DELETE FROM transactions WHERE name='Online payment'").run();

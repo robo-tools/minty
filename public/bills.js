@@ -139,19 +139,23 @@ function cycleMoney(cents) {
   return cents==null ? 'Estimate unavailable' : esc(money(cents,'USD'));
 }
 function cycleDetails(cycle) {
-  const {anchor,summary,close,due,next_close,next_due,forecast_cents,payments}=cycle;
+  const {anchor,summary,close,due,next_close,next_due,forecast_cents,payments,pending=[]}=cycle;
   const upcoming=daysUntil(due)>=0;
   const amount=upcoming ? summary.remaining_cents : forecast_cents;
   return `<div class="payment-breakdown">
     <div class="remaining"><span class="label">${upcoming ? 'Estimated remaining' : 'Projected payment'} · ${esc(shortDate(upcoming ? due : next_due))}</span>
     <strong>${cycleMoney(amount)}</strong></div>
     <p class="calculation">Based on ${cycleMoney(anchor.balance_cents)} at the ${esc(shortDate(anchor.close))} close and posted activity through ${esc(shortDate(cycle.as_of))}.</p>
+    ${anchor.included_fee_cents ? `<p class="calculation">Includes the ${cycleMoney(anchor.included_fee_cents)} fee once.</p>` : ''}
+    ${pending.map(p=>`<p class="coverage-note">Pending payment · ${esc(shortDate(p.date))} · ${cycleMoney(p.cents)}. Check with your issuer before paying again.</p>`).join('')}
+    ${cycle.reflects_pending ? '<p class="calculation">The synced balance matches after pending payments. The next projection reflects them. Only posted payments count toward the closed statement.</p>' : ''}
+    ${cycle.other_credit_cents ? `<p class="calculation">Other credits since close · ${cycleMoney(cycle.other_credit_cents)}. Your issuer decides how these apply.</p>` : ''}
     <p class="footnote">Dates repeat monthly. Amounts can change as transactions post. Verify with your issuer.</p>
     ${cycle.balance_difference_cents ? `<p class="coverage-note">Posted activity puts the balance ${cycleMoney(Math.abs(cycle.balance_difference_cents))} ${cycle.balance_difference_cents>0?'above':'below'} the synced balance. Check the starting statement and recent postings.</p>` : ''}
     ${summary.coverage.complete ? '' : `<p class="coverage-note">${esc(summary.coverage.reasons.join(' '))}</p>`}
   </div>
   <dl><div><dt>${close===anchor.close ? 'Entered balance' : 'Estimated statement'}</dt><dd>${cycleMoney(summary.statement_balance_cents)}<small>Closed ${esc(shortDate(close))}</small></dd></div>
-    <div><dt>Payment due · ${esc(shortDate(due))}</dt><dd>${cycleMoney(summary.remaining_cents)}<small>Estimated remaining</small></dd></div>
+    <div><dt>Payment due · ${esc(shortDate(due))}</dt><dd>${cycleMoney(summary.remaining_cents)}<small>${pending.length ? 'Before pending payments and other credits' : 'After posted payments'}</small></dd></div>
     <div><dt>Next close</dt><dd>${esc(shortDate(next_close))}</dd></div>
     <div><dt>Projected payment · ${esc(shortDate(next_due))}</dt><dd>${cycleMoney(forecast_cents)}</dd></div></dl>
   <details class="cycle-payments"><summary>Detected payments since close (${payments.length}) · ${cycleMoney(summary.detected_payment_cents)}</summary>
@@ -164,12 +168,12 @@ function eventHtml(event) {
   const date = new Date(event.date + "T12:00:00Z"), month = date.toLocaleString(undefined,{month:"short",timeZone:"UTC"});
   if (card?.cycle) {
     const cycle=card.cycle, forecast=event.forecast;
-    const description=forecast ? "Projected payment" : event.amount===0 ? "Estimated covered" : "Estimated remaining";
+    const description=forecast ? "Projected payment" : cycle.pending?.length ? "Before pending payments and credits" : event.amount===0 ? "Estimated covered" : "Estimated remaining";
     return `<div class="event"><time class="event-date" datetime="${esc(event.date)}"><span>${esc(month)} ${date.getUTCFullYear()}</span><strong>${date.getUTCDate()}</strong></time>
       <div class="event-info"><span class="event-name">${esc(event.name)}</span> <span class="badge">Estimated cycle</span>
       <p class="sub">${esc(label(card.owner))} · ${forecast ? "Expected close" : "Closed"} ${esc(shortDate(forecast ? cycle.next_close : cycle.close))}</p></div>
       <div class="event-amount"><strong>${cycleMoney(event.amount)}</strong><span class="sub">${description}</span>
-      <span class="sub">${forecast ? "Posted activity so far" : cycleMoney(cycle.summary.detected_payment_cents)+" in detected payments"}</span></div></div>`;
+      <span class="sub">${forecast ? cycle.reflects_pending ? "Reflects pending payment" : "Posted activity so far" : cycleMoney(cycle.summary.detected_payment_cents)+" in posted payments"}</span></div></div>`;
   }
   const state=card ? cardState(card,bankFor(card)) : null;
   const badge=card ? state.label
@@ -252,6 +256,7 @@ function dueSummaryHtml(total) {
     ${count ? `<p class="sub">${total.card_count} card date${total.card_count===1 ? '' : 's'} · ${total.bill_count} bill${total.bill_count===1 ? '' : 's'}</p>` : ''}
     ${hasAmount && total.card_count ? `<p class="minimum-total">${esc(minimumLabel)}: <b>${esc(money(total.minimum_cents,'USD'))}</b><span class="sub"> · separate reference</span></p>` : ''}
     ${total.cycle_count ? `<p class="sub">Includes ${total.cycle_count} payment estimate${total.cycle_count===1?'':'s'} from tracked cycles.</p>` : ''}
+    ${total.includes_pending ? '<p class="sub">Projection reflects a pending payment in the synced balance.</p>' : ''}
     ${total.excluded ? `<details class="total-coverage"><summary>${total.excluded} statement amount${total.excluded===1 ? '' : 's'} ${hasAmount ? 'excluded' : 'unverified'}</summary>
       <p>${hasAmount ? `${total.included} of ${count} amounts included. ` : ''}The full-payment total needs more data.</p>
       <ul>${total.reasons.map(item=>`<li>${esc(item.reason)} (${item.count} card${item.count===1 ? '' : 's'})</li>`).join('')}</ul></details>` : ''}
@@ -425,6 +430,7 @@ function editCycle(card) {
   $("cycleDue").value=anchor?.due || "";
   $("cycleNext").value=anchor?.next_close || "";
   $("cycleBalance").value=anchor ? (anchor.balance_cents/100).toFixed(2) : "";
+  $("cycleFee").value=anchor?.included_fee_cents ? (anchor.included_fee_cents/100).toFixed(2) : "";
   $("stopCycle").hidden=!anchor;
   $("cycleError").textContent="";
   $("cycleDialog").showModal();
@@ -450,7 +456,8 @@ $("stopCycle").addEventListener("click",()=>{
 $("cycleForm").addEventListener("submit",e=>{
   e.preventDefault();
   saveCycle({close:$("cycleClose").value,due:$("cycleDue").value,next_close:$("cycleNext").value,
-    balance_cents:Math.round($("cycleBalance").valueAsNumber*100)});
+    balance_cents:Math.round($("cycleBalance").valueAsNumber*100),
+    included_fee_cents:$("cycleFee").value ? Math.round($("cycleFee").valueAsNumber*100) : 0});
 });
 $("cards").addEventListener('click',e=>{
   const cycle=e.target.closest("[data-cycle]");

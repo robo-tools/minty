@@ -3,9 +3,9 @@ import type { Config } from "./config";
 import { PLAID_ITEM } from "./accounts";
 import { HttpError, json, jsonBody, unprocessable } from "./http";
 import { type BillBank, type BillCard, transactionCoverage } from "./bills-overview";
-import { type PaymentTransaction, summarizePayments, detectedPayments } from "./statement-payments";
+import { type PaymentTransaction, classifyPayment, summarizePayments, detectedPayments } from "./statement-payments";
 
-interface Anchor { close: string; due: string; next_close: string; balance_cents: number }
+interface Anchor { close: string; due: string; next_close: string; balance_cents: number; included_fee_cents?: number }
 const day = (date: string) => Number(date.slice(8));
 const month = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
 function inMonth(m: number, d: number) {
@@ -18,13 +18,14 @@ const realDate = (v: unknown): v is string => typeof v === "string" && /^20\d\d-
 
 function anchorOf(raw: unknown): Anchor | null {
   if (!raw || typeof raw !== "object") return null;
-  const {close,due,next_close,balance_cents} = raw as Anchor;
+  const {close,due,next_close,balance_cents,included_fee_cents:fee=0} = raw as Anchor;
   if (![close,due,next_close].every(realDate) || !(close < due && due < next_close)
     || month(next_close) !== month(close) + 1 || !Number.isSafeInteger(balance_cents)
     || balance_cents < 0 || balance_cents > 100_000_000_00) return null;
   const days = (Date.parse(next_close) - Date.parse(close)) / 86400000;
   if (days < 25 || days > 35) return null;
-  return {close,due,next_close,balance_cents};
+  if (!Number.isSafeInteger(fee) || fee<0 || fee>balance_cents) return null;
+  return {close,due,next_close,balance_cents,...(fee ? {included_fee_cents:fee} : {})};
 }
 
 // Keep the intended day through short months. The first two closes may differ.
@@ -84,10 +85,14 @@ export async function cycleEstimates(env: Env, cards: Source[], banks: BillBank[
     return [{ id: card.transaction_account_id, card, anchor, dates: cycleDates(anchor,today) }];
   });
   if (!plans.length) return new Map<number, never>();
-  const ranges = JSON.stringify(plans.map(({id,anchor,dates}) => ({id,from:anchor.close,close:dates.close})));
+  const ranges = JSON.stringify(plans.map(({id,anchor,dates}) => ({
+    id,from:anchor.close,close:dates.close,fee:anchor.included_fee_cents ?? null,
+  })));
   const [sums, candidates] = await env.DB.batch([
     env.DB.prepare(`SELECT t.account_id, sum(CASE WHEN t.date<=r.value->>'$.close' THEN t.amount_cents ELSE 0 END) AS closed,
         sum(t.amount_cents) AS posted,
+        count(*) FILTER (WHERE t.amount_cents=r.value->>'$.fee' AND t.date<=date(r.value->>'$.from','+7 days')
+          AND (t.category='BANK_FEES' OR upper(' ' || t.name || ' ') GLOB '*[^A-Z]FEE[^A-Z]*')) AS fees,
         count(*) FILTER (WHERE t.currency IS NOT 'USD' OR typeof(t.amount_cents)<>'integer') AS invalid
       FROM json_each(?1) r CROSS JOIN transactions t INDEXED BY idx_txn_account_date
       ON t.account_id=r.value->>'$.id' AND t.date>r.value->>'$.from' AND t.date<=?2
@@ -96,17 +101,21 @@ export async function cycleEstimates(env: Env, cards: Source[], banks: BillBank[
         t.category,t.category_detailed,t.category_confidence,t.pending
       FROM json_each(?1) r CROSS JOIN transactions t INDEXED BY idx_txn_account_date
       ON t.account_id=r.value->>'$.id' AND t.date>r.value->>'$.close' AND t.date<=?2
-      WHERE t.pending=0 AND (t.amount_cents<0 OR upper(coalesce(t.name,'') || ' ' || coalesce(t.merchant_name,'')) LIKE '%PAY%')
+      WHERE t.amount_cents<0 OR upper(coalesce(t.name,'') || ' ' || coalesce(t.merchant_name,'')) LIKE '%PAY%'
       LIMIT ?3`).bind(ranges,today,MAX_PAYMENTS+1),
   ]);
   const rows = candidates.results as unknown as (PaymentTransaction & {account_id: number})[];
-  const aggregates = sums.results as {account_id:number; closed:number; posted:number; invalid:number}[];
+  const aggregates = sums.results as {account_id:number; closed:number; posted:number; invalid:number; fees:number}[];
   return new Map(plans.map(({id,card,anchor,dates}) => {
     const bank = banks.find(b => b.id === card.item_id);
     const coverage = transactionCoverage(card,bank,anchor.close);
     const totals = aggregates.find(r => r.account_id === id);
-    const closed = anchor.balance_cents + Number(totals?.closed ?? 0);
-    const posted = anchor.balance_cents + Number(totals?.posted ?? 0);
+    // Some fees are on the entered statement but appear on the feed after close.
+    // Only remove one exact, explicitly specified match from the first week's activity.
+    const fee = anchor.included_fee_cents ?? 0;
+    if (fee && totals?.fees !== 1) coverage.reasons.push("Check the included fee. A single matching posted fee was not found within seven days of closing.");
+    const closed = anchor.balance_cents + Number(totals?.closed ?? 0) - (dates.close===anchor.close ? 0 : fee);
+    const posted = anchor.balance_cents + Number(totals?.posted ?? 0) - fee;
     if (totals?.invalid || !Number.isSafeInteger(closed) || !Number.isSafeInteger(posted))
       coverage.reasons.push("Check the currency and amounts of posted transactions.");
     if (rows.length > MAX_PAYMENTS) coverage.reasons.push("Too many payments to verify. Enter a more recent statement.");
@@ -114,12 +123,25 @@ export async function cycleEstimates(env: Env, cards: Source[], banks: BillBank[
     const transactions = rows.filter(t => t.account_id === id);
     const statement = {issue_date: dates.close, balance_cents: dates.close === anchor.close || coverage.complete ? closed : null, currency:"USD"};
     const summary = summarizePayments(statement, null, transactions, coverage, {asOf:today});
-    const payments = detectedPayments(statement, null, transactions, today)
-      .map(p => ({date:p.date, cents:p.payment_cents, evidence:p.evidence}));
+    const matches = detectedPayments(statement, null, transactions, today);
+    const payments = matches.map(p => ({date:p.date, cents:p.payment_cents, evidence:p.evidence}));
+    const ids = new Set(matches.map(p=>p.id));
+    const credits = transactions.filter(t=>!t.pending && !ids.has(t.id) && t.currency==="USD" && t.amount_cents<0)
+      .reduce((sum,t)=>sum-t.amount_cents,0);
+    // Pending entries are never payments in the closed statement calculation.
+    const pending = transactions.filter(t=>t.pending && t.amount_cents<0 && t.currency==="USD"
+      && (classifyPayment({...t,pending:0}) || (t.category==="LOAN_PAYMENTS" && /^payment$/i.test(t.name?.trim()))))
+      .map(t=>({date:t.date,cents:-t.amount_cents}));
+    const pendingTotal = pending.reduce((sum,p)=>sum+p.cents,0);
     const current = summary.remaining_cents;
-    // Before the current due date, reserve its unpaid portion for that date only.
-    const forecast = current === null ? null : Math.max(0, posted - (dates.due >= today ? current : 0));
     const difference = current !== null && card.current_balance_cents != null ? posted - card.current_balance_cents : null;
-    return [id, {anchor, ...dates, summary, payments, forecast_cents:forecast, balance_difference_cents:difference, as_of:today}];
+    // Only use a pending payment in the open-cycle projection if the synced balance
+    // already reflects it to the cent. A later posting replaces it automatically.
+    const reflectsPending = pendingTotal>0 && difference===pendingTotal;
+    const adjustment = reflectsPending ? pendingTotal : 0;
+    const reserved = current!==null && dates.due>=today ? Math.max(0,current-adjustment) : 0;
+    const forecast = current === null ? null : Math.max(0,posted-adjustment-reserved);
+    return [id, {anchor, ...dates, summary, payments, pending, other_credit_cents:credits, reflects_pending:reflectsPending,
+      forecast_cents:forecast, balance_difference_cents:reflectsPending ? 0 : difference, as_of:today}];
   }));
 }

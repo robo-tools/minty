@@ -105,6 +105,8 @@
       <p class="sub card-display-intro" id="cycleCard"></p>
       <label class="field">Statement closing date<input id="cycleClose" type="date" required min="2000-01-01" max="2099-12-31" /></label>
       <label class="field">Statement balance ($)<input id="cycleBalance" type="number" required min="0" max="100000000" step="0.01" inputmode="decimal" /></label>
+      <label class="field">Fee already included ($, optional)<input id="cycleFee" type="number" min="0" max="100000000" step="0.01" inputmode="decimal" /></label>
+      <p class="sub field-help">Only enter a fee included in that balance if it posted in the seven days after closing.</p>
       <label class="field">Payment due date<input id="cycleDue" type="date" required min="2000-01-01" max="2099-12-31" /></label>
       <label class="field">Next closing date<input id="cycleNext" type="date" required min="2000-01-01" max="2099-12-31" /></label>
       <p class="sub">Minty repeats these dates monthly and estimates payments from posted activity. Update this starting point with a newer statement to correct an estimate. Avoid adding a separate bill for the same payment.</p>

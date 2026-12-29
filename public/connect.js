@@ -334,16 +334,32 @@ async function loadStatementConsent() {
   if (!statementItem || !Number.isSafeInteger(statementItem) || statementItem < 1) return;
   document.getElementById("statementConsent").hidden = false;
   document.querySelector("h1").textContent = "Enable statement details";
-  for (const id of ["whoLabel","owners","cap","reconnect","connect","connected","connectRetirement","retirementHint","investments"]) document.getElementById(id).hidden = true;
+  for (const id of ["connectIntro","whoLabel","owners","cap","reconnect","connect","connected","connectRetirement","retirementHint","investments"]) document.getElementById(id).hidden = true;
   const back = document.querySelector("a.back"); back.href="/bills"; back.textContent="← Back to Bills";
   const button = document.getElementById("statementConnect");
+  const bank = document.getElementById("statementBank");
+  // On an OAuth return, openLink is already resuming the user's existing session.
+  if (params.has("oauth_state_id")) {
+    button.hidden = false;
+    return;
+  }
+  bank.textContent = "Checking statement availability with Plaid…";
   try {
-    const response = await fetch("/items");
+    const response = await fetch("/link/liabilities/availability", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({item_id:statementItem})
+    });
     if (!response.ok) throw new Error(await why(response));
-    const item = (await response.json()).find(i => i.id === statementItem);
-    if (!item) throw new Error("Bank not found. Return to Bills and choose a connection.");
-    document.getElementById("statementBank").textContent = item.institution_name || "Your bank";
-  } catch (e) { button.disabled=true; setStatus(e.message,"err"); }
+    const { institution_name, supported } = await response.json();
+    bank.textContent = institution_name || "Your bank";
+    if (supported === false) {
+      document.querySelector("h1").textContent = "Statement details unavailable";
+      document.getElementById("statementUnavailable").hidden = false;
+      return;
+    }
+    document.getElementById("statementInfo").hidden = false;
+    button.hidden = false;
+    if (supported !== true) setStatus("Plaid couldn't confirm coverage. You can still try to connect.");
+  } catch (e) { bank.textContent=""; setStatus(e.message,"err"); }
 }
 document.getElementById("statementConnect").addEventListener("click",async () => {
   const button=document.getElementById("statementConnect"); button.disabled=true; setStatus("Preparing statement access…");

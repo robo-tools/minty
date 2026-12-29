@@ -583,6 +583,8 @@ describe("Bills (docs/bills.md)", () => {
   it("the connect page turns statement details on through Link update mode, and checks the consent after", async () => {
     const { html } = await page("/connect");
     expect(html).toContain('id="statementConsent"');
+    expect(html).toContain('fetch("/link/liabilities/availability"');
+    expect(html).toContain('href="/bills#manualTitle"');
     expect(html).toContain('fetch("/link/token/liabilities"');
     expect(html).toContain('fetch("/link/liabilities/complete"');
   });

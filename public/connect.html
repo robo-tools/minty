@@ -96,7 +96,7 @@
   </button>
   <a href="/" class="brandmark" aria-label="Minty"><img src="/favicon.svg" alt="" width="36" height="36" /></a>
   <h1>Connect an account</h1>
-  <p class="sub">Link a bank or card. You log in through the bank directly — credentials never touch this server.</p>
+  <p class="sub" id="connectIntro">Link a bank or card. You log in through the bank directly — credentials never touch this server.</p>
 
   <div class="who" id="whoLabel">Whose account?</div>
   <div class="owners" id="owners" role="group" aria-label="Account owner"></div>
@@ -105,9 +105,13 @@
   <div class="reconnect statements" id="connected" hidden></div>
   <div class="reconnect" id="reconnect" hidden></div>
   <div id="statementConsent" hidden>
-    <p class="sub" id="statementBank"></p>
-    <p class="sub">Approve statement balances, payment dates, and payment details through Plaid. This updates your existing bank connection and uses no additional bank slot.</p>
-    <button type="button" class="connect" id="statementConnect">Continue with Plaid</button>
+    <p class="sub" id="statementBank" aria-live="polite"></p>
+    <p class="sub" id="statementInfo" hidden>Approve statement balances, payment dates, and payment details through Plaid. This updates your existing bank connection and uses no additional bank slot.</p>
+    <button type="button" class="connect" id="statementConnect" hidden>Continue with Plaid</button>
+    <div id="statementUnavailable" class="status" role="status" hidden>
+      <p>Plaid doesn't offer automatic statement balances or due dates for this connection. Transaction sync is unchanged.</p>
+      <p>Use the amount and due date from your statement to <a href="/bills#manualTitle">add a bill under Other bills</a>.</p>
+    </div>
   </div>
   <div class="reconnect statements" id="investments" hidden></div>
 

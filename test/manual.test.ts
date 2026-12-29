@@ -92,7 +92,7 @@ describe("the guard: Plaid's bank queries skip the manual bank rows", () => {
     expect((await send("GET", "/liabilities")).body).toEqual({ banks: [], cards: [] });
     // reconnecting it would call Plaid with no token
     const id = (await rows("SELECT id FROM items"))[0].id;
-    for (const path of ["/link/token/liabilities", "/liabilities/verify-history"]) {
+    for (const path of ["/link/liabilities/availability", "/link/token/liabilities", "/liabilities/verify-history"]) {
       expect((await send("POST", path, { item_id: id })).status).toBe(404);
     }
     expect((await send("POST", "/link/reconnected", { item_id: id })).status).toBe(404);

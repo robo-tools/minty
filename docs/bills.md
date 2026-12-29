@@ -74,8 +74,12 @@ are display preferences; bank-reported names and account masks remain unchanged.
 
 ## Enable bank details
 
-Under **Statement connections**, choose **Enable statement details** for each existing bank.
-Plaid Link opens in update mode and asks for Liabilities consent. This reuses the connection
+Under **Statement connections**, choose **Enable statement details** for an existing bank.
+Minty checks Plaid's product list for that connection. If the institution doesn't offer
+Liabilities, use **Other bills → Add bill** with the amount and due date from your statement.
+If Plaid can't confirm coverage, you can still try opening Link.
+
+**Continue with Plaid** opens Link in update mode and asks for Liabilities consent. This reuses the connection
 and does not consume another trial Item. Minty verifies consent with `/item/get` before
 enabling polling; cancelling Link leaves tracking disabled. Unsupported banks can still
 provide transactions. The user must approve any new bank permissions in Plaid.
@@ -252,6 +256,9 @@ Never force-sync the fork and discard its custom features.
 - `GET /liabilities/payments?statement_id=&before=&owner=` returns up to 50 detected payments
   for a statement with evidence, descriptions, amounts, and dates. `next_before` is an opaque
   `date:id` cursor for the next page. Corrections/removals can change results between reads.
+- `POST /link/liabilities/availability {item_id}` checks `/item/get` and, if needed,
+  `/institutions/get_by_id`. It returns the bank name and a coverage flag (null if unknown).
+  Checking coverage never creates a Link session or grants access.
 - `POST /link/token/liabilities {item_id}` and
   `POST /link/liabilities/complete {session_id}` handle explicit statement access.
 - `POST /liabilities/verify-history?owner= {item_id}` checks one bounded history page.

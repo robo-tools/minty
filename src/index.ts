@@ -61,6 +61,7 @@ const ROUTES: Array<[method: string, path: RegExp, handler: Handler]> = [
   ["GET", /^\/liabilities\/payments$/, ({ env, config, url }) => liabilities.payments(env, config, url)],
   ["POST", /^\/liabilities\/card-display$/, ({ env, config, request, url }) => cardDisplay.save(env, config, request, url)],
   ["POST", /^\/liabilities\/verify-history$/, ({ env, config, request, url }) => historyVerification.verify(env, config, request, url)],
+  ["POST", /^\/link\/liabilities\/availability$/, ({ env, config, request }) => link.statementAvailability(env, config, request)],
   ["POST", /^\/link\/token\/liabilities$/, ({ env, config, request, email }) => link.updateMode(env, config, request, email, "liabilities")],
   ["POST", /^\/link\/liabilities\/complete$/, ({ env, config, request, email }) => liabilities.complete(env, config, request, email)],
   ["GET", /^\/status$/, ({ env, config, email }) => setup.status(env, config, email)],

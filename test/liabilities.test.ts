@@ -33,7 +33,59 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+describe("statement availability", () => {
+  const check = () => post("/link/liabilities/availability", {item_id:1, institution_id:"ignored"});
+  it.each(["available_products", "billed_products", "products"])("recognizes Liabilities in %s without requesting consent", async field => {
+    plaid.replies["/item/get"] = {body:{item:{[field]:["liabilities"], institution_id:"ins_bank"}}};
+    expect((await check()).body).toEqual({institution_name:"Chase",supported:true});
+    expect(plaid.paths()).toEqual(["/item/get"]);
+    expect(await state()).toBeNull();
+  });
+
+  it.each([
+    {products:["transactions"], supported:false},
+    {products:["transactions","liabilities"], supported:true},
+    {products:[], supported:null},
+    {products:[null], supported:null},
+  ])("checks the institution for this Item when its available list lacks Liabilities ($supported)", async ({products,supported}) => {
+    const before = await item();
+    plaid.replies["/item/get"] = {body:{item:{institution_id:"ins_bank",available_products:["balance"],consented_products:["liabilities"]}}};
+    plaid.replies["/institutions/get_by_id"] = {body:{institution:{institution_id:"ins_bank",products}}};
+    const response = await check();
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({institution_name:"Chase",supported});
+    expect(plaid.paths()).toEqual(["/item/get","/institutions/get_by_id"]);
+    expect(plaid.calls.map(c=>c.body)).toEqual([{access_token:"access-test"},{institution_id:"ins_bank",country_codes:["US"]}]);
+    expect(await item()).toEqual(before);
+    expect(await state()).toBeNull();
+    expect(await E.DB.prepare("SELECT id FROM link_sessions").first()).toBeNull();
+  });
+
+  it("leaves coverage unknown for missing or mismatched metadata and lookup failures", async () => {
+    expect((await check()).body.supported).toBeNull();
+    plaid.replies["/item/get"] = {body:{item:{institution_id:"ins_bank"}}};
+    plaid.replies["/institutions/get_by_id"] = {body:{institution:{institution_id:"ins_other",products:["transactions"]}}};
+    expect((await check()).body.supported).toBeNull();
+    plaid.replies["/institutions/get_by_id"] = plaidError("INTERNAL_SERVER_ERROR",500);
+    expect((await check()).body.supported).toBeNull();
+    plaid.replies["/item/get"] = plaidError("ITEM_LOGIN_REQUIRED");
+    expect((await check()).body.supported).toBeNull();
+    expect((await token()).status).toBe(200);
+  });
+});
+
 describe("statement consent",() => {
+  it("explains a rejected Link field without echoing its value or blocking a retry", async () => {
+    plaid.replyQueues["/link/token/create"] = [{status:400,body:{error_code:"INVALID_FIELD",
+      error_message:"Invalid redirect_uri https://private.example/?a=access-test",request_id:"req-1"}}];
+    const response = await token();
+    expect(response.status).toBe(502);
+    expect(response.body.detail).toContain("redirect_uri");
+    expect(response.body.detail).toContain("req-1");
+    expect(response.body.detail).not.toMatch(/private|access-test/);
+    expect(await state()).toBeNull();
+    expect((await token()).status).toBe(200);
+  });
   it("supports the previous encryption key during statement consent and fetching",async () => {
     const previous="dGhpcy1pcy1hbm90aGVyLXRlc3Qta2V5LTMyYnl0ZXM=";
     const rotating={...E,TOKEN_ENC_KEY_PREVIOUS:previous};
@@ -85,8 +137,9 @@ describe("statement consent",() => {
     expect(plaid.paths()).not.toContain("/item/get");
   });
   it("gates data and writes behind Access and refuses cross-site requests",async () => {
-    for(const path of ["/liabilities","/liabilities/history?account_id=1","/link/token/liabilities","/link/liabilities/complete"])
+    for(const path of ["/liabilities","/liabilities/history?account_id=1","/link/liabilities/availability","/link/token/liabilities","/link/liabilities/complete"])
       expect((await call(path,{token:null})).status).toBe(403);
+    expect((await post("/link/liabilities/availability",{item_id:1},{headers:{origin:"https://elsewhere.test"}})).status).toBe(403);
     expect((await post("/link/token/liabilities",{item_id:1},{headers:{origin:"https://elsewhere.test"}})).status).toBe(403);
     expect(plaid.calls).toHaveLength(0);
   });

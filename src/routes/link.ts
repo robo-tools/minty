@@ -273,10 +273,11 @@ export async function pruneLinkSessions(db: D1Database): Promise<void> {
  * (EGG). Each reuses the Item, so no Trial slot. */
 export type UpdatePurpose = "reconnect" | "liabilities" | "investments";
 
-export async function updateMode(env: Env, config: Config, request: Request, email: string, purpose: UpdatePurpose = "reconnect"): Promise<Response> {
+async function openUpdateItem(env: Env, config: Config, request: Request) {
   const itemId = (await body(request)).item_id;
   if (!Number.isInteger(itemId)) throw unprocessable("item_id must be an integer");
-  const item = await env.DB.prepare(`SELECT * FROM items WHERE id = ? AND ${PLAID_ITEM("items")}`).bind(itemId).first<ItemRow>();
+  const item = await env.DB.prepare(`SELECT * FROM items WHERE id = ? AND ${PLAID_ITEM("items")}`).bind(itemId)
+    .first<ItemRow & { institution_name: string | null }>();
   if (!item) throw new HttpError(404, "item not found");
   if (!config.accountOwner.has(item.plaid_account)) throw new HttpError(400, "item's plaid_account is not configured");
   let accessToken: string;
@@ -287,6 +288,37 @@ export async function updateMode(env: Env, config: Config, request: Request, ema
     if (!(e instanceof FernetError)) throw e;
     throw new HttpError(409, "This bank's stored token can't be decrypted with TOKEN_ENC_KEY (or TOKEN_ENC_KEY_PREVIOUS); link it again instead.");
   }
+  return { item, accessToken };
+}
+
+/** A missing available_product alone is inconclusive. Check the exact institution
+ * behind the Item before ruling out Liabilities. This never initiates Link or polling. */
+export async function statementAvailability(env: Env, config: Config, request: Request): Promise<Response> {
+  const { item, accessToken } = await openUpdateItem(env, config, request);
+  const result = (supported: boolean | null) => json({ institution_name: item.institution_name, supported });
+  if (!isConfigured(env, config, item.plaid_account)) throw new HttpError(409, "Check this bank's Plaid keys in setup.");
+  const creds = credsFor(env, config, item.plaid_account);
+  try {
+    const { body: { item: info } } = await plaidPost<{ item?: {
+      institution_id?: string | null; available_products?: string[]; billed_products?: string[]; products?: string[];
+    } }>(env, creds, "/item/get", { access_token: accessToken });
+    if ([info?.available_products, info?.billed_products, info?.products].some(p => Array.isArray(p) && p.includes("liabilities"))) {
+      return result(true);
+    }
+    if (!info?.institution_id) return result(null);
+    const { body: { institution } } = await plaidPost<{ institution?: { institution_id: string; products: string[] } }>(
+      env, creds, "/institutions/get_by_id", { institution_id: info.institution_id, country_codes: ["US"] });
+    if (institution?.institution_id !== info.institution_id || !Array.isArray(institution.products)
+      || !institution.products.length || !institution.products.every(p => typeof p === "string" && p)) return result(null);
+    return result(institution.products.includes("liabilities"));
+  } catch {
+    // A directory outage must not block an otherwise working consent flow.
+    return result(null);
+  }
+}
+
+export async function updateMode(env: Env, config: Config, request: Request, email: string, purpose: UpdatePurpose = "reconnect"): Promise<Response> {
+  const { item, accessToken } = await openUpdateItem(env, config, request);
   // One reconnect per bank a minute (a cancelled one doesn't count): each makes a Plaid link token.
   const id = newSessionId(), expires = expiry();
   const opened = await env.DB.prepare(
@@ -309,6 +341,12 @@ export async function updateMode(env: Env, config: Config, request: Request, ema
     return json({ link_token: resp.link_token, plaid_account: item.plaid_account, session_id: id, expires_at: expires });
   } catch (e) {
     await release(env, id).catch(() => {});
+    if (purpose === "liabilities" && e instanceof PlaidError && e.errorCode === "INVALID_FIELD") {
+      // Plaid's message can contain input values. Only show known field names and its support reference.
+      const field = e.plaidMessage?.match(/\b(additional_consented_products|redirect_uri|client_user_id|country_codes|client_name|language)\b/i)?.[0];
+      const reference = e.requestId && /^[a-zA-Z0-9_-]{1,64}$/.test(e.requestId) ? ` Plaid request ID ${e.requestId}.` : "";
+      throw new HttpError(502, `Plaid rejected the statement request${field ? " (" + field + ")" : ""} before approval (INVALID_FIELD). Your bank connection is unchanged.${reference}`);
+    }
     throw e;
   }
 }
